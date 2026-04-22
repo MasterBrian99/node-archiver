@@ -87,3 +87,12 @@ export interface ArchiveResult {
   readonly checksum?: string | undefined;
   readonly manifestPath?: string | undefined;
 }
+
+export interface TemplateVariables {
+  readonly [name: string]: string | number | boolean | Date;
+}
+
+export interface TemplateContext {
+  readonly builtInVariables: TemplateVariables;
+  readonly customVariables: TemplateVariables;
+}
