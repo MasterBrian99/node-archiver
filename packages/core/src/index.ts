@@ -4,7 +4,12 @@ export type {
   ArchiveSourceBase,
   ArchiveSourceKind,
   BufferArchiveSource,
+  BufferEntryOptions,
   DirectoryArchiveSource,
+  DirectoryEntryOptions,
+  EntryOptions,
   FileArchiveSource,
-  TextArchiveSource
+  OutputOptions,
+  TextArchiveSource,
+  TextEntryOptions
 } from './types.js';

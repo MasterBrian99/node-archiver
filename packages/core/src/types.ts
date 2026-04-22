@@ -38,3 +38,29 @@ export type ArchiveSource =
   | DirectoryArchiveSource
   | BufferArchiveSource
   | TextArchiveSource;
+
+export interface EntryOptions {
+  readonly name?: string | undefined;
+  readonly prefix?: string | undefined;
+  readonly mode?: number | undefined;
+  readonly modifiedAt?: Date | undefined;
+}
+
+export interface DirectoryEntryOptions extends EntryOptions {
+  readonly include?: readonly string[] | undefined;
+  readonly exclude?: readonly string[] | undefined;
+}
+
+export interface BufferEntryOptions extends EntryOptions {
+  readonly name: string;
+}
+
+export interface TextEntryOptions extends EntryOptions {
+  readonly name: string;
+  readonly encoding?: BufferEncoding | undefined;
+}
+
+export interface OutputOptions {
+  readonly overwrite?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
