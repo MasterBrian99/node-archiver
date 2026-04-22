@@ -64,3 +64,26 @@ export interface OutputOptions {
   readonly overwrite?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }
+
+export interface ArchiveProgressEvent {
+  readonly phase: 'planning' | 'writing' | 'complete';
+  readonly currentEntry?: string | undefined;
+  readonly totalEntries?: number | undefined;
+  readonly entriesProcessed: number;
+  readonly bytesRead: number;
+  readonly bytesWritten: number;
+  readonly elapsedMs: number;
+}
+
+export type ArchiveProgressCallback = (event: ArchiveProgressEvent) => void;
+
+export interface ArchiveResult {
+  readonly format: ArchiveFormat;
+  readonly outputPath?: string | undefined;
+  readonly entries: number;
+  readonly bytesRead: number;
+  readonly bytesWritten: number;
+  readonly durationMs: number;
+  readonly checksum?: string | undefined;
+  readonly manifestPath?: string | undefined;
+}
