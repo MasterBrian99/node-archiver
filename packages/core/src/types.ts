@@ -118,3 +118,29 @@ export interface BackendCapabilities {
   readonly supportsProgress: boolean;
   readonly supportsCancellation: boolean;
 }
+
+export interface ArchiveSpec {
+  readonly format: ArchiveFormat;
+  readonly compression?: CompressionLevel | undefined;
+  readonly sources: readonly ArchiveSource[];
+  readonly deterministic: boolean;
+}
+
+export interface ArchiveEntryPlan {
+  readonly sourceKind: ArchiveSourceKind;
+  readonly sourcePath?: string | undefined;
+  readonly sourceData?: Uint8Array | undefined;
+  readonly archivePath: string;
+  readonly size?: number | undefined;
+  readonly mode?: number | undefined;
+  readonly modifiedAt?: Date | undefined;
+}
+
+export interface ArchivePlan {
+  readonly format: ArchiveFormat;
+  readonly compression?: CompressionLevel | undefined;
+  readonly outputPath?: string | undefined;
+  readonly entries: readonly ArchiveEntryPlan[];
+  readonly templateContext: TemplateContext;
+  readonly deterministic: boolean;
+}
