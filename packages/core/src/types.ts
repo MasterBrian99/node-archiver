@@ -96,3 +96,25 @@ export interface TemplateContext {
   readonly builtInVariables: TemplateVariables;
   readonly customVariables: TemplateVariables;
 }
+
+export type CompressionLevel =
+  | 'store'
+  | 'fastest'
+  | 'fast'
+  | 'balanced'
+  | 'best'
+  | number;
+
+export type ChecksumAlgorithm = 'sha256' | 'sha512';
+
+export interface BackendCapabilities {
+  readonly backend: 'node' | 'rust' | string;
+  readonly formats: readonly ArchiveFormat[];
+  readonly supportsStreaming: boolean;
+  readonly supportsPreview: boolean;
+  readonly supportsDeterministic: boolean;
+  readonly supportsChecksum: readonly ChecksumAlgorithm[];
+  readonly supportsManifest: boolean;
+  readonly supportsProgress: boolean;
+  readonly supportsCancellation: boolean;
+}
