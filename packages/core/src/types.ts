@@ -65,6 +65,10 @@ export interface OutputOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
+export interface StreamOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
 export interface ArchiveProgressEvent {
   readonly phase: 'planning' | 'writing' | 'complete';
   readonly currentEntry?: string | undefined;
