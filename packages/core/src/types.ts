@@ -144,3 +144,18 @@ export interface ArchivePlan {
   readonly templateContext: TemplateContext;
   readonly deterministic: boolean;
 }
+
+export interface ArchiveBackend {
+  readonly capabilities: BackendCapabilities;
+  readonly execute: (plan: ArchivePlan, options?: OutputOptions) => Promise<ArchiveResult>;
+}
+
+export interface ArchiveBuilder {
+  format(format: ArchiveFormat, options?: { readonly compression?: CompressionLevel }): ArchiveBuilder;
+  addFile(path: string, options?: EntryOptions): ArchiveBuilder;
+  addDirectory(path: string, options?: DirectoryEntryOptions): ArchiveBuilder;
+  addBuffer(buffer: Uint8Array, options: BufferEntryOptions): ArchiveBuilder;
+  addText(text: string, options: TextEntryOptions): ArchiveBuilder;
+  toSpec(): ArchiveSpec;
+  output(pathTemplate: string, options?: OutputOptions): Promise<ArchiveResult>;
+}
