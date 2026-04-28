@@ -69,6 +69,29 @@ export interface StreamOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
+export interface ManifestSpec {
+  readonly enabled: boolean;
+  readonly path: string;
+  readonly includeFileChecksums: boolean;
+}
+
+export interface ArchiveManifestEntry {
+  readonly path: string;
+  readonly size?: number;
+  readonly checksum?: string;
+  readonly mode?: number;
+  readonly modifiedAt?: string;
+}
+
+export interface ArchiveManifest {
+  readonly archive: {
+    readonly format: ArchiveFormat;
+    readonly createdAt: string;
+    readonly deterministic: boolean;
+  };
+  readonly entries: readonly ArchiveManifestEntry[];
+}
+
 export interface ArchiveProgressEvent {
   readonly phase: 'planning' | 'writing' | 'complete';
   readonly currentEntry?: string | undefined;
