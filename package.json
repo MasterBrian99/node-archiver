@@ -1,0 +1,22 @@
+{
+  "name": "archiver-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm -r --sort run build",
+    "clean": "pnpm -r --sort run clean",
+    "lint": "pnpm -r --sort run lint",
+    "test": "vitest run",
+    "typecheck": "pnpm -r --sort run typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "rimraf": "^6.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0"
+  }
+}

@@ -1,0 +1,14 @@
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      '@abcd/archiver-core': new URL('./packages/core/src/index.ts', import.meta.url).pathname,
+      '@abcd/archiver-node': new URL('./packages/node/src/index.ts', import.meta.url).pathname
+    }
+  },
+  test: {
+    include: ['packages/*/src/**/*.test.ts', 'tests/**/*.test.ts'],
+    passWithNoTests: false
+  }
+});
