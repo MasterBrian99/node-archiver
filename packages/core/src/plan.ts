@@ -3,6 +3,7 @@ import type { Stats } from 'node:fs';
 import { basename, join } from 'node:path';
 import type {
   ArchiveEntryPlan,
+  ArchiveManifest,
   ArchivePlan,
   ArchiveSource,
   ArchiveSpec,
@@ -27,14 +28,23 @@ export function createArchivePlan(
   const templateContext = options.templateContext ?? createTemplateContext(options.variables);
   const outputPath = pathTemplate === undefined ? undefined : resolveTemplate(pathTemplate, templateContext);
   const entries = spec.sources.flatMap((source) => sourceToEntryPlans(spec, source));
+  const manifest = spec.manifest
+    ? {
+        ...spec.manifest,
+        path: normalizeArchivePath(resolveTemplate(spec.manifest.path, templateContext))
+      }
+    : undefined;
+  const manifestEntry = manifest?.enabled === true ? createManifestEntry(spec, entries, manifest.path) : undefined;
+  const plannedEntries = manifestEntry !== undefined ? [...entries, manifestEntry] : entries;
 
-  assertNoDuplicateArchivePaths(entries);
+  assertNoDuplicateArchivePaths(plannedEntries);
 
   return {
     compression: spec.compression,
     deterministic: spec.deterministic,
-    entries,
+    entries: plannedEntries,
     format: spec.format,
+    manifest,
     outputPath,
     templateContext
   };
@@ -123,4 +133,33 @@ function sourceDataForSource(source: ArchiveSource): Uint8Array | undefined {
   }
 
   return undefined;
+}
+
+function createManifestEntry(
+  spec: ArchiveSpec,
+  entries: readonly ArchiveEntryPlan[],
+  path: string
+): ArchiveEntryPlan {
+  const manifest: ArchiveManifest = {
+    archive: {
+      createdAt: (spec.deterministic ? new Date(0) : new Date()).toISOString(),
+      deterministic: spec.deterministic,
+      format: spec.format
+    },
+    entries: entries.map((entry) => ({
+      ...(entry.mode === undefined ? {} : { mode: entry.mode }),
+      ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt.toISOString() }),
+      path: entry.archivePath,
+      ...(entry.size === undefined ? {} : { size: entry.size })
+    }))
+  };
+  const sourceData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+  return {
+    archivePath: path,
+    modifiedAt: spec.deterministic ? new Date(0) : undefined,
+    size: sourceData.byteLength,
+    sourceData,
+    sourceKind: 'text'
+  };
 }

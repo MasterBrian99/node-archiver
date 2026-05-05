@@ -152,6 +152,7 @@ export interface ArchiveSpec {
   readonly compression?: CompressionLevel | undefined;
   readonly sources: readonly ArchiveSource[];
   readonly deterministic: boolean;
+  readonly manifest?: ManifestSpec | undefined;
 }
 
 export interface ArchiveEntryPlan {
@@ -171,6 +172,7 @@ export interface ArchivePlan {
   readonly entries: readonly ArchiveEntryPlan[];
   readonly templateContext: TemplateContext;
   readonly deterministic: boolean;
+  readonly manifest?: ManifestSpec | undefined;
 }
 
 export interface ArchiveBackend {
