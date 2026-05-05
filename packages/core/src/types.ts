@@ -63,6 +63,7 @@ export interface TextEntryOptions extends EntryOptions {
 export interface OutputOptions {
   readonly overwrite?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
+  readonly variables?: TemplateVariables | undefined;
 }
 
 export interface StreamOptions {

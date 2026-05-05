@@ -1,3 +1,12 @@
+export { createArchivePlan } from './plan.js';
+export type { CreateArchivePlanOptions } from './plan.js';
+export { createTemplateContext, resolveTemplate, TemplateResolutionError } from './templates.js';
+export {
+  ArchiveValidationError,
+  assertNoDuplicateArchivePaths,
+  joinArchivePath,
+  normalizeArchivePath
+} from './validation.js';
 export type {
   ArchiveBackend,
   ArchiveBuilder,
