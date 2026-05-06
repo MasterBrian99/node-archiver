@@ -186,6 +186,9 @@ export interface ArchiveBuilder {
   addDirectory(path: string, options?: DirectoryEntryOptions): ArchiveBuilder;
   addBuffer(buffer: Uint8Array, options: BufferEntryOptions): ArchiveBuilder;
   addText(text: string, options: TextEntryOptions): ArchiveBuilder;
+  compression(level: CompressionLevel): ArchiveBuilder;
+  deterministic(enabled?: boolean): ArchiveBuilder;
+  manifest(options?: Partial<ManifestSpec>): ArchiveBuilder;
   toSpec(): ArchiveSpec;
   output(pathTemplate: string, options?: OutputOptions): Promise<ArchiveResult>;
 }

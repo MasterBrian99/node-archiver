@@ -1,5 +1,6 @@
-import type { ArchiveBuilder } from '@abcd/archiver-core';
+import { CoreArchiveBuilder, type ArchiveBackend, type ArchiveBuilder } from '@abcd/archiver-core';
+import { createNodeBackend } from './executor.js';
 
-export function createArchiver(): ArchiveBuilder {
-  throw new Error('createArchiver() is not implemented yet.');
+export function createArchiver(backend: ArchiveBackend = createNodeBackend()): ArchiveBuilder {
+  return new CoreArchiveBuilder(backend);
 }

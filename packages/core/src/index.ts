@@ -1,3 +1,4 @@
+export { CoreArchiveBuilder } from './builder.js';
 export { createArchivePlan } from './plan.js';
 export type { CreateArchivePlanOptions } from './plan.js';
 export { createTemplateContext, resolveTemplate, TemplateResolutionError } from './templates.js';
