@@ -24,6 +24,9 @@ export function createNodeBackend(): ArchiveBackend {
     capabilities: nodeBackendCapabilities,
     execute: async () => {
       throw new UnsupportedArchiveExecutionError('tar');
+    },
+    stream: async () => {
+      throw new Error('Stream output is not implemented in @abcd/archiver-node yet.');
     }
   };
 }

@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream';
+
 export type ArchiveFormat = 'zip' | 'tar' | 'tar.gz';
 
 export type ArchiveSourceKind = 'file' | 'directory' | 'buffer' | 'text';
@@ -178,6 +180,7 @@ export interface ArchivePlan {
 export interface ArchiveBackend {
   readonly capabilities: BackendCapabilities;
   readonly execute: (plan: ArchivePlan, options?: OutputOptions) => Promise<ArchiveResult>;
+  readonly stream: (plan: ArchivePlan, options?: StreamOptions) => Promise<Readable>;
 }
 
 export interface ArchiveBuilder {
@@ -190,5 +193,7 @@ export interface ArchiveBuilder {
   deterministic(enabled?: boolean): ArchiveBuilder;
   manifest(options?: Partial<ManifestSpec>): ArchiveBuilder;
   toSpec(): ArchiveSpec;
+  preview(pathTemplate?: string, options?: OutputOptions): Promise<ArchivePlan>;
   output(pathTemplate: string, options?: OutputOptions): Promise<ArchiveResult>;
+  stream(options?: StreamOptions): Promise<Readable>;
 }

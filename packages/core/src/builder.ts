@@ -1,8 +1,10 @@
+import type { Readable } from 'node:stream';
 import { createArchivePlan } from './plan.js';
 import type {
   ArchiveBackend,
   ArchiveBuilder,
   ArchiveFormat,
+  ArchivePlan,
   ArchiveResult,
   ArchiveSource,
   ArchiveSpec,
@@ -12,6 +14,7 @@ import type {
   EntryOptions,
   ManifestSpec,
   OutputOptions,
+  StreamOptions,
   TextEntryOptions
 } from './types.js';
 import { normalizeArchivePath } from './validation.js';
@@ -112,8 +115,17 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
     });
   }
 
+  async preview(pathTemplate?: string, options?: OutputOptions) {
+    return createArchivePlan(this.toSpec(), pathTemplate, options);
+  }
+
   async output(pathTemplate: string, options?: OutputOptions): Promise<ArchiveResult> {
     const plan = createArchivePlan(this.toSpec(), pathTemplate, options);
     return this.#backend.execute(plan, options);
+  }
+
+  async stream(options?: StreamOptions): Promise<Readable> {
+    const plan = createArchivePlan(this.toSpec(), undefined, options);
+    return this.#backend.stream(plan, options);
   }
 }
