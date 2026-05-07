@@ -9,6 +9,8 @@ export interface ConformanceBackendFactory {
   readonly writableFormats?: readonly ArchiveFormat[];
 }
 
+const V1_ARCHIVE_FORMATS = ['zip', 'tar', 'tar.gz'] as const satisfies readonly ArchiveFormat[];
+
 export function defineArchiveApiConformance(factory: ConformanceBackendFactory): void {
   describe(`${factory.name} archive API conformance`, () => {
     it('builds a deterministic preview plan from builder calls', async () => {
@@ -43,5 +45,35 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
           .preview()
       ).rejects.toThrow(ArchiveValidationError);
     });
+
+    for (const format of V1_ARCHIVE_FORMATS) {
+      describe(`${format} format conformance`, () => {
+        it(`builds a ${format} preview plan`, async () => {
+          const plan = await factory
+            .createArchiver()
+            .format(format)
+            .addText('hello', { name: 'content.txt' })
+            .preview(`archive.${format}`);
+
+          expect(plan.format).toBe(format);
+          expect(plan.outputPath).toBe(`archive.${format}`);
+          expect(plan.entries).toHaveLength(1);
+          expect(plan.entries[0]).toMatchObject({
+            archivePath: 'content.txt',
+            size: 5,
+            sourceKind: 'text'
+          });
+        });
+
+        if (factory.writableFormats?.includes(format) === true) {
+          it(`writes a ${format} archive to a filesystem path`, () => {
+            throw new Error('not implemented');
+          });
+        } else {
+          it.todo(`writes a ${format} archive to a filesystem path`);
+          it.todo(`returns a readable ${format} archive stream`);
+        }
+      });
+    }
   });
 }
