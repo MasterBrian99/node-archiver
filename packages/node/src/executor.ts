@@ -1,6 +1,21 @@
-import type { ArchiveBackend, ArchiveFormat } from '@abcd/archiver-core';
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type {
+  ArchiveBackend,
+  ArchivePlan,
+  ArchiveResult,
+  BackendCapabilities,
+  OutputOptions,
+  StreamOptions
+} from '@abcd/archiver-core';
+import { materializeEntries } from './writers/prepare.js';
+import { createTarStream } from './writers/tar.js';
+import { createTarGzipStream } from './writers/tar-gzip.js';
+import type { ArchiveWriteStats, MaterializedArchiveEntry } from './writers/types.js';
+import { throwIfAborted } from './writers/types.js';
 
-export const nodeBackendCapabilities = {
+export const nodeBackendCapabilities: BackendCapabilities = {
   backend: 'node',
   formats: ['zip', 'tar', 'tar.gz'],
   supportsCancellation: true,
@@ -8,9 +23,9 @@ export const nodeBackendCapabilities = {
   supportsDeterministic: true,
   supportsManifest: true,
   supportsPreview: true,
-  supportsProgress: true,
+  supportsProgress: false,
   supportsStreaming: false
-} as const satisfies ArchiveBackend['capabilities'];
+};
 
 export class UnsupportedArchiveExecutionError extends Error {
   constructor(format: string) {
@@ -22,11 +37,62 @@ export class UnsupportedArchiveExecutionError extends Error {
 export function createNodeBackend(): ArchiveBackend {
   return {
     capabilities: nodeBackendCapabilities,
-    execute: async () => {
-      throw new UnsupportedArchiveExecutionError('tar');
+    execute: async (plan: ArchivePlan, options?: OutputOptions): Promise<ArchiveResult> => {
+      return executeArchive(plan, options);
     },
-    stream: async () => {
+    stream: async (plan: ArchivePlan, options?: StreamOptions): Promise<Readable> => {
       throw new Error('Stream output is not implemented in @abcd/archiver-node yet.');
     }
+  };
+}
+
+async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): Promise<ArchiveResult> {
+  if (plan.outputPath === undefined) {
+    throw new Error('Archive output path is required for filesystem output.');
+  }
+
+  const startTime = Date.now();
+  const stats = createStats();
+  const entries = await materializeEntries(plan, options.signal);
+  const archiveStream = createArchiveStreamFromEntries(plan, entries, stats);
+  const outputStream = createWriteStream(plan.outputPath, {
+    flags: options.overwrite === true ? 'w' : 'wx'
+  });
+
+  throwIfAborted(options.signal);
+
+  await pipeline(archiveStream, outputStream, { signal: options.signal });
+
+  return {
+    durationMs: Date.now() - startTime,
+    entries: entries.length,
+    bytesRead: stats.bytesRead,
+    bytesWritten: stats.bytesWritten,
+    format: plan.format,
+    manifestPath: plan.manifest?.enabled === true ? plan.manifest.path : undefined,
+    outputPath: plan.outputPath
+  };
+}
+
+function createArchiveStreamFromEntries(
+  plan: ArchivePlan,
+  entries: readonly MaterializedArchiveEntry[],
+  stats: ArchiveWriteStats
+): Readable {
+  switch (plan.format) {
+    case 'tar':
+      return createTarStream(plan, entries, { stats });
+    case 'tar.gz':
+      return createTarGzipStream(plan, entries, { stats });
+    case 'zip':
+      throw new UnsupportedArchiveExecutionError('zip');
+  }
+}
+
+function createStats(): ArchiveWriteStats {
+  return {
+    bytesRead: 0,
+    bytesWritten: 0,
+    entriesProcessed: 0
   };
 }
