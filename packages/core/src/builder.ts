@@ -5,6 +5,8 @@ import type {
   ArchiveBuilder,
   ArchiveFormat,
   ArchivePlan,
+  ArchiveProgressCallback,
+  ArchiveProgressEvent,
   ArchiveResult,
   ArchiveSource,
   ArchiveSpec,
@@ -26,6 +28,7 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
   #sources: ArchiveSource[] = [];
   #deterministic = false;
   #manifest: ManifestSpec | undefined;
+  #progressCallbacks: ArchiveProgressCallback[] = [];
 
   constructor(backend: ArchiveBackend) {
     this.#backend = backend;
@@ -105,6 +108,11 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
     return this;
   }
 
+  onProgress(callback: ArchiveProgressCallback): ArchiveBuilder {
+    this.#progressCallbacks.push(callback);
+    return this;
+  }
+
   toSpec(): ArchiveSpec {
     return Object.freeze({
       compression: this.#compression,
@@ -121,11 +129,30 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
 
   async output(pathTemplate: string, options?: OutputOptions): Promise<ArchiveResult> {
     const plan = createArchivePlan(this.toSpec(), pathTemplate, options);
-    return this.#backend.execute(plan, options);
+    return this.#backend.execute(plan, this.#withProgress(options));
   }
 
   async stream(options?: StreamOptions): Promise<Readable> {
     const plan = createArchivePlan(this.toSpec(), undefined, options);
-    return this.#backend.stream(plan, options);
+    return this.#backend.stream(plan, this.#withProgress(options));
+  }
+
+  #withProgress<TOptions extends OutputOptions | StreamOptions>(options: TOptions | undefined): TOptions | undefined {
+    if (this.#progressCallbacks.length === 0 && options?.onProgress === undefined) {
+      return options;
+    }
+
+    const optionProgressCallback = options?.onProgress;
+
+    return {
+      ...options,
+      onProgress: (event: ArchiveProgressEvent) => {
+        optionProgressCallback?.(event);
+
+        for (const callback of this.#progressCallbacks) {
+          callback(event);
+        }
+      }
+    } as TOptions;
   }
 }

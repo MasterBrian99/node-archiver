@@ -66,10 +66,12 @@ export interface OutputOptions {
   readonly overwrite?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly variables?: TemplateVariables | undefined;
+  readonly onProgress?: ArchiveProgressCallback | undefined;
 }
 
 export interface StreamOptions {
   readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ArchiveProgressCallback | undefined;
 }
 
 export interface ManifestSpec {
@@ -192,6 +194,7 @@ export interface ArchiveBuilder {
   compression(level: CompressionLevel): ArchiveBuilder;
   deterministic(enabled?: boolean): ArchiveBuilder;
   manifest(options?: Partial<ManifestSpec>): ArchiveBuilder;
+  onProgress(callback: ArchiveProgressCallback): ArchiveBuilder;
   toSpec(): ArchiveSpec;
   preview(pathTemplate?: string, options?: OutputOptions): Promise<ArchivePlan>;
   output(pathTemplate: string, options?: OutputOptions): Promise<ArchiveResult>;

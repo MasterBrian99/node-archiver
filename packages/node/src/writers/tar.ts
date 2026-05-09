@@ -19,6 +19,10 @@ async function* writeTar(
   entries: readonly MaterializedArchiveEntry[],
   options: ArchiveWriterOptions
 ): AsyncGenerator<Uint8Array> {
+  const startTime = Date.now();
+
+  emitProgress(plan, entries, options, startTime, 'writing');
+
   for (const entry of entries) {
     throwIfAborted(options.signal);
     yield emitChunk(createHeader(entry), options);
@@ -42,9 +46,11 @@ async function* writeTar(
     }
 
     options.stats.entriesProcessed += 1;
+    emitProgress(plan, entries, options, startTime, 'writing', entry.archivePath);
   }
 
   yield emitChunk(Buffer.alloc(BLOCK_SIZE * 2), options);
+  emitProgress(plan, entries, options, startTime, 'complete');
 }
 
 function createReadStreamForEntry(entry: MaterializedArchiveEntry, signal: AbortSignal | undefined): Readable {
@@ -135,4 +141,23 @@ function emitChunk(chunk: Uint8Array, options: ArchiveWriterOptions): Uint8Array
 
 function toUint8Array(chunk: string | Buffer): Uint8Array {
   return typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+}
+
+function emitProgress(
+  plan: ArchivePlan,
+  entries: readonly MaterializedArchiveEntry[],
+  options: ArchiveWriterOptions,
+  startTime: number,
+  phase: 'writing' | 'complete',
+  currentEntry?: string
+): void {
+  options.onProgress?.({
+    bytesRead: options.stats.bytesRead,
+    bytesWritten: options.stats.bytesWritten,
+    currentEntry,
+    elapsedMs: Date.now() - startTime,
+    entriesProcessed: options.stats.entriesProcessed,
+    phase,
+    totalEntries: entries.length
+  });
 }

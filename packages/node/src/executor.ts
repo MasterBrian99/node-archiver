@@ -12,7 +12,7 @@ import type {
 import { materializeEntries } from './writers/prepare.js';
 import { createTarStream } from './writers/tar.js';
 import { createTarGzipStream } from './writers/tar-gzip.js';
-import type { ArchiveWriteStats, MaterializedArchiveEntry } from './writers/types.js';
+import type { ArchiveWriteStats, ArchiveWriterOptions, MaterializedArchiveEntry } from './writers/types.js';
 import { throwIfAborted } from './writers/types.js';
 
 export const nodeBackendCapabilities: BackendCapabilities = {
@@ -23,7 +23,7 @@ export const nodeBackendCapabilities: BackendCapabilities = {
   supportsDeterministic: true,
   supportsManifest: true,
   supportsPreview: true,
-  supportsProgress: false,
+  supportsProgress: true,
   supportsStreaming: false
 };
 
@@ -54,7 +54,11 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   const startTime = Date.now();
   const stats = createStats();
   const entries = await materializeEntries(plan, options.signal);
-  const archiveStream = createArchiveStreamFromEntries(plan, entries, stats);
+  const archiveStream = createArchiveStreamFromEntries(plan, entries, {
+    onProgress: options.onProgress,
+    signal: options.signal,
+    stats
+  });
   const outputStream = createWriteStream(plan.outputPath, {
     flags: options.overwrite === true ? 'w' : 'wx'
   });
@@ -77,13 +81,13 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
 function createArchiveStreamFromEntries(
   plan: ArchivePlan,
   entries: readonly MaterializedArchiveEntry[],
-  stats: ArchiveWriteStats
+  options: ArchiveWriterOptions
 ): Readable {
   switch (plan.format) {
     case 'tar':
-      return createTarStream(plan, entries, { stats });
+      return createTarStream(plan, entries, options);
     case 'tar.gz':
-      return createTarGzipStream(plan, entries, { stats });
+      return createTarGzipStream(plan, entries, options);
     case 'zip':
       throw new UnsupportedArchiveExecutionError('zip');
   }
