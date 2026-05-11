@@ -12,6 +12,7 @@ import type {
 import { materializeEntries } from './writers/prepare.js';
 import { createTarStream } from './writers/tar.js';
 import { createTarGzipStream } from './writers/tar-gzip.js';
+import { createZipStream } from './writers/zip.js';
 import type { ArchiveWriteStats, ArchiveWriterOptions, MaterializedArchiveEntry } from './writers/types.js';
 import { throwIfAborted } from './writers/types.js';
 
@@ -89,7 +90,7 @@ function createArchiveStreamFromEntries(
     case 'tar.gz':
       return createTarGzipStream(plan, entries, options);
     case 'zip':
-      throw new UnsupportedArchiveExecutionError('zip');
+      return createZipStream(plan, entries, options);
   }
 }
 

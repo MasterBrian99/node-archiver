@@ -6,15 +6,23 @@ import { throwIfAborted } from './types.js';
 
 const LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
 const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
+const CENTRAL_DIRECTORY_HEADER_SIGNATURE = 0x02014b50;
+const END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
 const GENERAL_PURPOSE_FLAGS = 0x0808;
-const VERSION_NEEDED = 20;
 const METHOD_STORE = 0;
+const VERSION_NEEDED = 20;
+const VERSION_MADE_BY_UNIX = 0x031e;
+const DOS_EPOCH_DATE = 0x0021;
+const DOS_EPOCH_TIME = 0;
 
-interface ZipEntryRecord {
+interface ZipCentralDirectoryRecord {
   readonly archivePath: string;
   readonly compressedSize: number;
   readonly crc32: number;
+  readonly dosDate: number;
+  readonly dosTime: number;
   readonly localHeaderOffset: number;
+  readonly mode: number;
   readonly name: Buffer;
   readonly uncompressedSize: number;
 }
@@ -33,7 +41,7 @@ async function* writeZip(
   options: ArchiveWriterOptions
 ): AsyncGenerator<Uint8Array> {
   const startTime = Date.now();
-  const records: ZipEntryRecord[] = [];
+  const records: ZipCentralDirectoryRecord[] = [];
 
   emitProgress(plan, entries, options, startTime, 'writing');
 
@@ -43,7 +51,7 @@ async function* writeZip(
     const name = Buffer.from(entry.archivePath, 'utf8');
     const localHeaderOffset = options.stats.bytesWritten;
 
-    yield emitChunk(createLocalFileHeader(name, METHOD_STORE), options);
+    yield emitChunk(createLocalFileHeader(name, METHOD_STORE, DOS_EPOCH_DATE, DOS_EPOCH_TIME), options);
 
     const crc32 = new Crc32();
     let uncompressedSize = 0;
@@ -64,7 +72,10 @@ async function* writeZip(
       archivePath: entry.archivePath,
       compressedSize,
       crc32: checksum,
+      dosDate: DOS_EPOCH_DATE,
+      dosTime: DOS_EPOCH_TIME,
       localHeaderOffset,
+      mode: entry.mode,
       name,
       uncompressedSize
     });
@@ -73,18 +84,27 @@ async function* writeZip(
     emitProgress(plan, entries, options, startTime, 'writing', entry.archivePath);
   }
 
+  const centralDirectoryOffset = options.stats.bytesWritten;
+
+  for (const record of records) {
+    yield emitChunk(createCentralDirectoryHeader(record), options);
+  }
+
+  const centralDirectorySize = options.stats.bytesWritten - centralDirectoryOffset;
+
+  yield emitChunk(createEndOfCentralDirectory(records.length, centralDirectorySize, centralDirectoryOffset), options);
   emitProgress(plan, entries, options, startTime, 'complete');
 }
 
-export function createLocalFileHeader(name: Buffer, method: number): Buffer {
+export function createLocalFileHeader(name: Buffer, method: number, dosDate: number, dosTime: number): Buffer {
   const header = Buffer.alloc(30 + name.byteLength);
 
   header.writeUInt32LE(LOCAL_FILE_HEADER_SIGNATURE, 0);
   header.writeUInt16LE(VERSION_NEEDED, 4);
   header.writeUInt16LE(GENERAL_PURPOSE_FLAGS, 6);
   header.writeUInt16LE(method, 8);
-  header.writeUInt16LE(0, 10);
-  header.writeUInt16LE(0, 12);
+  header.writeUInt16LE(dosTime, 10);
+  header.writeUInt16LE(dosDate, 12);
   header.writeUInt32LE(0, 14);
   header.writeUInt32LE(0, 18);
   header.writeUInt32LE(0, 22);
@@ -104,6 +124,46 @@ function createDataDescriptor(crc32: number, compressedSize: number, uncompresse
   descriptor.writeUInt32LE(uncompressedSize, 12);
 
   return descriptor;
+}
+
+function createCentralDirectoryHeader(record: ZipCentralDirectoryRecord): Buffer {
+  const header = Buffer.alloc(46 + record.name.byteLength);
+
+  header.writeUInt32LE(CENTRAL_DIRECTORY_HEADER_SIGNATURE, 0);
+  header.writeUInt16LE(VERSION_MADE_BY_UNIX, 4);
+  header.writeUInt16LE(VERSION_NEEDED, 6);
+  header.writeUInt16LE(GENERAL_PURPOSE_FLAGS, 8);
+  header.writeUInt16LE(METHOD_STORE, 10);
+  header.writeUInt16LE(record.dosTime, 12);
+  header.writeUInt16LE(record.dosDate, 14);
+  header.writeUInt32LE(record.crc32, 16);
+  header.writeUInt32LE(record.compressedSize, 20);
+  header.writeUInt32LE(record.uncompressedSize, 24);
+  header.writeUInt16LE(record.name.byteLength, 28);
+  header.writeUInt16LE(0, 30);
+  header.writeUInt16LE(0, 32);
+  header.writeUInt16LE(0, 34);
+  header.writeUInt16LE(0, 36);
+  header.writeUInt32LE(((record.mode & 0o777) << 16) >>> 0, 38);
+  header.writeUInt32LE(record.localHeaderOffset, 42);
+  record.name.copy(header, 46);
+
+  return header;
+}
+
+function createEndOfCentralDirectory(entryCount: number, centralDirectorySize: number, centralDirectoryOffset: number): Buffer {
+  const header = Buffer.alloc(22);
+
+  header.writeUInt32LE(END_OF_CENTRAL_DIRECTORY_SIGNATURE, 0);
+  header.writeUInt16LE(0, 4);
+  header.writeUInt16LE(0, 6);
+  header.writeUInt16LE(entryCount, 8);
+  header.writeUInt16LE(entryCount, 10);
+  header.writeUInt32LE(centralDirectorySize, 12);
+  header.writeUInt32LE(centralDirectoryOffset, 16);
+  header.writeUInt16LE(0, 20);
+
+  return header;
 }
 
 export async function* readEntryChunks(
