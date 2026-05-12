@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import type { ArchivePlan } from '@abcd/archiver-core';
+import { createDeflateRaw, constants as zlibConstants } from 'node:zlib';
+import type { ArchivePlan, CompressionLevel } from '@abcd/archiver-core';
 import type { ArchiveWriterOptions, MaterializedArchiveEntry } from './types.js';
 import { throwIfAborted } from './types.js';
 
@@ -10,6 +11,7 @@ const CENTRAL_DIRECTORY_HEADER_SIGNATURE = 0x02014b50;
 const END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
 const GENERAL_PURPOSE_FLAGS = 0x0808;
 const METHOD_STORE = 0;
+const METHOD_DEFLATE = 8;
 const VERSION_NEEDED = 20;
 const VERSION_MADE_BY_UNIX = 0x031e;
 const DOS_EPOCH_DATE = 0x0021;
@@ -22,6 +24,7 @@ interface ZipCentralDirectoryRecord {
   readonly dosDate: number;
   readonly dosTime: number;
   readonly localHeaderOffset: number;
+  readonly method: number;
   readonly mode: number;
   readonly name: Buffer;
   readonly uncompressedSize: number;
@@ -42,6 +45,7 @@ async function* writeZip(
 ): AsyncGenerator<Uint8Array> {
   const startTime = Date.now();
   const records: ZipCentralDirectoryRecord[] = [];
+  const method = compressionMethod(plan.compression);
 
   emitProgress(plan, entries, options, startTime, 'writing');
 
@@ -51,13 +55,13 @@ async function* writeZip(
     const name = Buffer.from(entry.archivePath, 'utf8');
     const localHeaderOffset = options.stats.bytesWritten;
 
-    yield emitChunk(createLocalFileHeader(name, METHOD_STORE, DOS_EPOCH_DATE, DOS_EPOCH_TIME), options);
+    yield emitChunk(createLocalFileHeader(name, method, DOS_EPOCH_DATE, DOS_EPOCH_TIME), options);
 
     const crc32 = new Crc32();
     let uncompressedSize = 0;
     let compressedSize = 0;
 
-    for await (const chunk of readEntryChunks(entry, options, (data) => {
+    for await (const chunk of compressEntry(plan, entry, method, options, (data) => {
       crc32.update(data);
       uncompressedSize += data.byteLength;
     })) {
@@ -75,6 +79,7 @@ async function* writeZip(
       dosDate: DOS_EPOCH_DATE,
       dosTime: DOS_EPOCH_TIME,
       localHeaderOffset,
+      method,
       mode: entry.mode,
       name,
       uncompressedSize
@@ -133,7 +138,7 @@ function createCentralDirectoryHeader(record: ZipCentralDirectoryRecord): Buffer
   header.writeUInt16LE(VERSION_MADE_BY_UNIX, 4);
   header.writeUInt16LE(VERSION_NEEDED, 6);
   header.writeUInt16LE(GENERAL_PURPOSE_FLAGS, 8);
-  header.writeUInt16LE(METHOD_STORE, 10);
+  header.writeUInt16LE(record.method, 10);
   header.writeUInt16LE(record.dosTime, 12);
   header.writeUInt16LE(record.dosDate, 14);
   header.writeUInt32LE(record.crc32, 16);
@@ -164,6 +169,68 @@ function createEndOfCentralDirectory(entryCount: number, centralDirectorySize: n
   header.writeUInt16LE(0, 20);
 
   return header;
+}
+
+function compressionMethod(level: CompressionLevel | undefined): number {
+  return level === 'store' || level === 0 ? METHOD_STORE : METHOD_DEFLATE;
+}
+
+function deflateLevel(level: CompressionLevel | undefined): number {
+  if (typeof level === 'number') {
+    return Math.max(zlibConstants.Z_NO_COMPRESSION, Math.min(zlibConstants.Z_BEST_COMPRESSION, Math.trunc(level)));
+  }
+
+  switch (level) {
+    case 'fastest':
+      return zlibConstants.Z_BEST_SPEED;
+    case 'fast':
+      return 3;
+    case 'best':
+      return zlibConstants.Z_BEST_COMPRESSION;
+    case 'balanced':
+    case 'store':
+    case undefined:
+      return zlibConstants.Z_DEFAULT_COMPRESSION;
+  }
+}
+
+async function* compressEntry(
+  plan: ArchivePlan,
+  entry: MaterializedArchiveEntry,
+  method: number,
+  options: ArchiveWriterOptions,
+  onSourceData: (data: Uint8Array) => void
+): AsyncGenerator<Uint8Array> {
+  if (method === METHOD_STORE) {
+    yield* readEntryChunks(entry, options, onSourceData);
+    return;
+  }
+
+  const source = Readable.from(readEntryChunks(entry, options, onSourceData));
+  const deflater = createDeflateRaw({ level: deflateLevel(plan.compression) });
+
+  const abort = () => {
+    const reason = options.signal?.reason;
+    source.destroy(reason);
+    deflater.destroy(reason);
+  };
+
+  if (options.signal !== undefined) {
+    options.signal.addEventListener('abort', abort, { once: true });
+  }
+
+  try {
+    source.pipe(deflater);
+
+    for await (const chunk of deflater) {
+      throwIfAborted(options.signal);
+      yield toUint8Array(chunk);
+    }
+  } finally {
+    if (options.signal !== undefined) {
+      options.signal.removeEventListener('abort', abort);
+    }
+  }
 }
 
 export async function* readEntryChunks(
@@ -197,6 +264,10 @@ export async function* readEntryChunks(
 function emitChunk(chunk: Uint8Array, options: ArchiveWriterOptions): Uint8Array {
   options.stats.bytesWritten += chunk.byteLength;
   return chunk;
+}
+
+function toUint8Array(chunk: string | Buffer): Uint8Array {
+  return typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
 }
 
 function emitProgress(
