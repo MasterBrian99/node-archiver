@@ -53,9 +53,10 @@ async function* writeZip(
     throwIfAborted(options.signal);
 
     const name = Buffer.from(entry.archivePath, 'utf8');
+    const { dosDate, dosTime } = toDosDateTime(entry.modifiedAt, plan.deterministic);
     const localHeaderOffset = options.stats.bytesWritten;
 
-    yield emitChunk(createLocalFileHeader(name, method, DOS_EPOCH_DATE, DOS_EPOCH_TIME), options);
+    yield emitChunk(createLocalFileHeader(name, method, dosDate, dosTime), options);
 
     const crc32 = new Crc32();
     let uncompressedSize = 0;
@@ -76,8 +77,8 @@ async function* writeZip(
       archivePath: entry.archivePath,
       compressedSize,
       crc32: checksum,
-      dosDate: DOS_EPOCH_DATE,
-      dosTime: DOS_EPOCH_TIME,
+      dosDate,
+      dosTime,
       localHeaderOffset,
       method,
       mode: entry.mode,
@@ -173,6 +174,27 @@ function createEndOfCentralDirectory(entryCount: number, centralDirectorySize: n
 
 function compressionMethod(level: CompressionLevel | undefined): number {
   return level === 'store' || level === 0 ? METHOD_STORE : METHOD_DEFLATE;
+}
+
+function toDosDateTime(date: Date, deterministic: boolean): { readonly dosDate: number; readonly dosTime: number } {
+  if (deterministic) {
+    return {
+      dosDate: DOS_EPOCH_DATE,
+      dosTime: DOS_EPOCH_TIME
+    };
+  }
+
+  const year = Math.max(1980, Math.min(2107, date.getUTCFullYear()));
+  const month = date.getUTCMonth() + 1;
+  const day = date.getUTCDate();
+  const hours = date.getUTCHours();
+  const minutes = date.getUTCMinutes();
+  const seconds = Math.floor(date.getUTCSeconds() / 2);
+
+  return {
+    dosDate: ((year - 1980) << 9) | (month << 5) | day,
+    dosTime: (hours << 11) | (minutes << 5) | seconds
+  };
 }
 
 function deflateLevel(level: CompressionLevel | undefined): number {
