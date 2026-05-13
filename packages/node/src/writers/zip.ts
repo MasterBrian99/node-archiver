@@ -16,6 +16,8 @@ const VERSION_NEEDED = 20;
 const VERSION_MADE_BY_UNIX = 0x031e;
 const DOS_EPOCH_DATE = 0x0021;
 const DOS_EPOCH_TIME = 0;
+const ZIP_MAX_UINT32 = 0xffffffff;
+const ZIP_MAX_UINT16 = 0xffff;
 
 interface ZipCentralDirectoryRecord {
   readonly archivePath: string;
@@ -53,9 +55,12 @@ async function* writeZip(
     throwIfAborted(options.signal);
 
     const name = Buffer.from(entry.archivePath, 'utf8');
+    assertZipUint16(name.byteLength, `ZIP entry path is too long: ${entry.archivePath}`);
+
     const { dosDate, dosTime } = toDosDateTime(entry.modifiedAt, plan.deterministic);
     const localHeaderOffset = options.stats.bytesWritten;
 
+    assertZipUint32(localHeaderOffset, 'ZIP archive requires ZIP64 because a local header offset is too large.');
     yield emitChunk(createLocalFileHeader(name, method, dosDate, dosTime), options);
 
     const crc32 = new Crc32();
@@ -69,6 +74,9 @@ async function* writeZip(
       compressedSize += chunk.byteLength;
       yield emitChunk(chunk, options);
     }
+
+    assertZipUint32(uncompressedSize, `ZIP entry requires ZIP64 because it is too large: ${entry.archivePath}`);
+    assertZipUint32(compressedSize, `ZIP entry requires ZIP64 because it is too large: ${entry.archivePath}`);
 
     const checksum = crc32.digest();
 
@@ -92,12 +100,16 @@ async function* writeZip(
 
   const centralDirectoryOffset = options.stats.bytesWritten;
 
+  assertZipUint32(centralDirectoryOffset, 'ZIP archive requires ZIP64 because the central directory offset is too large.');
+
   for (const record of records) {
     yield emitChunk(createCentralDirectoryHeader(record), options);
   }
 
   const centralDirectorySize = options.stats.bytesWritten - centralDirectoryOffset;
 
+  assertZipUint32(centralDirectorySize, 'ZIP archive requires ZIP64 because the central directory is too large.');
+  assertZipUint16(records.length, 'ZIP archive requires ZIP64 because it has too many entries.');
   yield emitChunk(createEndOfCentralDirectory(records.length, centralDirectorySize, centralDirectoryOffset), options);
   emitProgress(plan, entries, options, startTime, 'complete');
 }
@@ -309,6 +321,18 @@ function emitProgress(
     phase,
     totalEntries: entries.length
   });
+}
+
+function assertZipUint32(value: number, message: string): void {
+  if (!Number.isInteger(value) || value < 0 || value > ZIP_MAX_UINT32) {
+    throw new Error(message);
+  }
+}
+
+function assertZipUint16(value: number, message: string): void {
+  if (!Number.isInteger(value) || value < 0 || value > ZIP_MAX_UINT16) {
+    throw new Error(message);
+  }
 }
 
 class Crc32 {
