@@ -55,6 +55,8 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
   addDirectory(path: string, options: DirectoryEntryOptions = {}): ArchiveBuilder {
     this.#sources.push({
       archivePath: options.name ? normalizeArchivePath(options.name) : undefined,
+      exclude: options.exclude ?? [],
+      include: options.include ?? [],
       kind: 'directory',
       mode: options.mode,
       modifiedAt: options.modifiedAt,

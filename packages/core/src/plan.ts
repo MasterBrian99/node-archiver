@@ -1,12 +1,13 @@
-import { lstatSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import type { Stats } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import type {
   ArchiveEntryPlan,
   ArchiveManifest,
   ArchivePlan,
   ArchiveSource,
   ArchiveSpec,
+  DirectoryArchiveSource,
   OutputOptions,
   TemplateContext
 } from './types.js';
@@ -51,6 +52,10 @@ export function createArchivePlan(
 }
 
 function sourceToEntryPlans(spec: ArchiveSpec, source: ArchiveSource): ArchiveEntryPlan[] {
+  if (source.kind === 'directory') {
+    return expandDirectorySource(spec, source);
+  }
+
   return [sourceToEntryPlan(spec, source)];
 }
 
@@ -77,6 +82,70 @@ function statFileSource(path: string): Stats {
   }
 
   return stats;
+}
+
+function expandDirectorySource(spec: ArchiveSpec, source: DirectoryArchiveSource): ArchiveEntryPlan[] {
+  const rootPath = source.path;
+  const rootStats = lstatSync(rootPath);
+
+  if (!rootStats.isDirectory()) {
+    throw new Error(`Archive source is not a directory: ${rootPath}`);
+  }
+
+  const entries: ArchiveEntryPlan[] = [];
+  const archiveRoot = archivePathForSource(source);
+
+  for (const discovered of discoverFiles(rootPath)) {
+    const relativeArchivePath = toArchiveRelativePath(relative(rootPath, discovered.path));
+
+    entries.push({
+      archivePath: joinArchivePath(archiveRoot, relativeArchivePath),
+      mode: source.mode ?? discovered.mode,
+      modifiedAt: source.modifiedAt ?? discovered.modifiedAt,
+      size: discovered.size,
+      sourceKind: 'file',
+      sourcePath: discovered.path
+    });
+  }
+
+  return entries;
+}
+
+interface DiscoveredFile {
+  readonly path: string;
+  readonly size: number;
+  readonly mode: number;
+  readonly modifiedAt: Date;
+}
+
+function discoverFiles(rootPath: string): DiscoveredFile[] {
+  const entries: DiscoveredFile[] = [];
+  const names = readdirSync(rootPath, { withFileTypes: true })
+    .map((entry) => entry.name)
+    .sort((left, right) => left.localeCompare(right));
+
+  for (const name of names) {
+    const entryPath = join(rootPath, name);
+    const stats = lstatSync(entryPath);
+
+    if (stats.isDirectory()) {
+      entries.push(...discoverFiles(entryPath));
+      continue;
+    }
+
+    if (!stats.isFile()) {
+      continue;
+    }
+
+    entries.push({
+      mode: stats.mode & 0o777,
+      modifiedAt: stats.mtime,
+      path: entryPath,
+      size: stats.size
+    });
+  }
+
+  return entries;
 }
 
 function archivePathForSource(source: ArchiveSource): string {
@@ -133,6 +202,10 @@ function sourceDataForSource(source: ArchiveSource): Uint8Array | undefined {
   }
 
   return undefined;
+}
+
+function toArchiveRelativePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+/g, '/');
 }
 
 function createManifestEntry(

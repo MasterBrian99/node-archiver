@@ -20,6 +20,8 @@ export interface FileArchiveSource extends ArchiveSourceBase {
 export interface DirectoryArchiveSource extends ArchiveSourceBase {
   readonly kind: 'directory';
   readonly path: string;
+  readonly include: readonly string[];
+  readonly exclude: readonly string[];
 }
 
 export interface BufferArchiveSource extends ArchiveSourceBase {
