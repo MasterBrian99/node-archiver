@@ -157,6 +157,8 @@ export interface ArchiveSpec {
   readonly format: ArchiveFormat;
   readonly compression?: CompressionLevel | undefined;
   readonly sources: readonly ArchiveSource[];
+  readonly include: readonly string[];
+  readonly exclude: readonly string[];
   readonly deterministic: boolean;
   readonly manifest?: ManifestSpec | undefined;
 }
@@ -193,6 +195,8 @@ export interface ArchiveBuilder {
   addDirectory(path: string, options?: DirectoryEntryOptions): ArchiveBuilder;
   addBuffer(buffer: Uint8Array, options: BufferEntryOptions): ArchiveBuilder;
   addText(text: string, options: TextEntryOptions): ArchiveBuilder;
+  include(patterns: string | readonly string[]): ArchiveBuilder;
+  exclude(patterns: string | readonly string[]): ArchiveBuilder;
   compression(level: CompressionLevel): ArchiveBuilder;
   deterministic(enabled?: boolean): ArchiveBuilder;
   manifest(options?: Partial<ManifestSpec>): ArchiveBuilder;

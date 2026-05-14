@@ -26,6 +26,8 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
   #format: ArchiveFormat = 'zip';
   #compression: CompressionLevel | undefined;
   #sources: ArchiveSource[] = [];
+  #include: string[] = [];
+  #exclude: string[] = [];
   #deterministic = false;
   #manifest: ManifestSpec | undefined;
   #progressCallbacks: ArchiveProgressCallback[] = [];
@@ -91,6 +93,16 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
     return this;
   }
 
+  include(patterns: string | readonly string[]): ArchiveBuilder {
+    this.#include.push(...arrayOf(patterns));
+    return this;
+  }
+
+  exclude(patterns: string | readonly string[]): ArchiveBuilder {
+    this.#exclude.push(...arrayOf(patterns));
+    return this;
+  }
+
   compression(level: CompressionLevel): ArchiveBuilder {
     this.#compression = level;
     return this;
@@ -119,7 +131,9 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
     return Object.freeze({
       compression: this.#compression,
       deterministic: this.#deterministic,
+      exclude: Object.freeze([...this.#exclude]),
       format: this.#format,
+      include: Object.freeze([...this.#include]),
       manifest: this.#manifest,
       sources: Object.freeze([...this.#sources])
     });
@@ -157,4 +171,8 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
       }
     } as TOptions;
   }
+}
+
+function arrayOf(value: string | readonly string[]): string[] {
+  return typeof value === 'string' ? [value] : [...value];
 }

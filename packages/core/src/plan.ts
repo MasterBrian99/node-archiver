@@ -28,7 +28,7 @@ export function createArchivePlan(
 ): ArchivePlan {
   const templateContext = options.templateContext ?? createTemplateContext(options.variables);
   const outputPath = pathTemplate === undefined ? undefined : resolveTemplate(pathTemplate, templateContext);
-  const entries = spec.sources.flatMap((source) => sourceToEntryPlans(spec, source));
+  const entries = applyBuilderFilters(spec.sources.flatMap((source) => sourceToEntryPlans(spec, source)), spec);
   const manifest = spec.manifest
     ? {
         ...spec.manifest,
@@ -97,6 +97,10 @@ function expandDirectorySource(spec: ArchiveSpec, source: DirectoryArchiveSource
 
   for (const discovered of discoverFiles(rootPath)) {
     const relativeArchivePath = toArchiveRelativePath(relative(rootPath, discovered.path));
+
+    if (!matchesFilters(relativeArchivePath, source.include, source.exclude)) {
+      continue;
+    }
 
     entries.push({
       archivePath: joinArchivePath(archiveRoot, relativeArchivePath),
@@ -206,6 +210,85 @@ function sourceDataForSource(source: ArchiveSource): Uint8Array | undefined {
 
 function toArchiveRelativePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/\/+/g, '/');
+}
+
+function applyBuilderFilters(entries: readonly ArchiveEntryPlan[], spec: ArchiveSpec): ArchiveEntryPlan[] {
+  return entries.filter((entry) => matchesFilters(entry.archivePath, spec.include, spec.exclude));
+}
+
+function matchesFilters(path: string, include: readonly string[], exclude: readonly string[]): boolean {
+  const normalizedPath = toArchiveRelativePath(path);
+
+  if (include.length > 0 && !include.some((pattern) => matchesGlob(normalizedPath, pattern))) {
+    return false;
+  }
+
+  return !exclude.some((pattern) => matchesGlob(normalizedPath, pattern));
+}
+
+function matchesGlob(path: string, pattern: string): boolean {
+  const normalizedPattern = normalizeGlobPattern(pattern);
+  const expression = globToRegExp(normalizedPattern);
+
+  if (expression.test(path)) {
+    return true;
+  }
+
+  return !normalizedPattern.includes('/') && expression.test(basename(path));
+}
+
+function normalizeGlobPattern(pattern: string): string {
+  const normalized = pattern.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\.\//, '').trim();
+
+  if (normalized.endsWith('/')) {
+    return `${normalized}**`;
+  }
+
+  return normalized;
+}
+
+function globToRegExp(pattern: string): RegExp {
+  let output = '^';
+
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    const next = pattern[index + 1];
+    const nextNext = pattern[index + 2];
+
+    if (char === undefined) {
+      continue;
+    }
+
+    if (char === '*' && next === '*' && nextNext === '/') {
+      output += '(?:.*/)?';
+      index += 2;
+      continue;
+    }
+
+    if (char === '*' && next === '*') {
+      output += '.*';
+      index += 1;
+      continue;
+    }
+
+    if (char === '*') {
+      output += '[^/]*';
+      continue;
+    }
+
+    if (char === '?') {
+      output += '[^/]';
+      continue;
+    }
+
+    output += escapeRegExp(char);
+  }
+
+  return new RegExp(`${output}$`);
+}
+
+function escapeRegExp(char: string): string {
+  return /[\\^$+?.()|[\]{}]/.test(char) ? `\\${char}` : char;
 }
 
 function createManifestEntry(
