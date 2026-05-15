@@ -37,18 +37,23 @@ export function createArchivePlan(
     : undefined;
   const manifestEntry = manifest?.enabled === true ? createManifestEntry(spec, entries, manifest.path) : undefined;
   const plannedEntries = manifestEntry !== undefined ? [...entries, manifestEntry] : entries;
+  const sortedEntries = spec.deterministic ? sortArchiveEntries(plannedEntries) : plannedEntries;
 
-  assertNoDuplicateArchivePaths(plannedEntries);
+  assertNoDuplicateArchivePaths(sortedEntries);
 
   return {
     compression: spec.compression,
     deterministic: spec.deterministic,
-    entries: plannedEntries,
+    entries: sortedEntries,
     format: spec.format,
     manifest,
     outputPath,
     templateContext
   };
+}
+
+function sortArchiveEntries(entries: readonly ArchiveEntryPlan[]): ArchiveEntryPlan[] {
+  return [...entries].sort((left, right) => left.archivePath.localeCompare(right.archivePath));
 }
 
 function sourceToEntryPlans(spec: ArchiveSpec, source: ArchiveSource): ArchiveEntryPlan[] {
@@ -104,8 +109,8 @@ function expandDirectorySource(spec: ArchiveSpec, source: DirectoryArchiveSource
 
     entries.push({
       archivePath: joinArchivePath(archiveRoot, relativeArchivePath),
-      mode: source.mode ?? discovered.mode,
-      modifiedAt: source.modifiedAt ?? discovered.modifiedAt,
+      mode: source.mode ?? (spec.deterministic ? DEFAULT_FILE_MODE : discovered.mode),
+      modifiedAt: source.modifiedAt ?? (spec.deterministic ? DETERMINISTIC_DATE : discovered.modifiedAt),
       size: discovered.size,
       sourceKind: 'file',
       sourcePath: discovered.path

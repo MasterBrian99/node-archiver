@@ -23,7 +23,7 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
         .preview('release-{version}.zip', { variables: { version: '1.0.0' } });
 
       expect(plan.outputPath).toBe('release-1.0.0.zip');
-      expect(plan.entries.map((entry) => entry.archivePath)).toEqual(['b.txt', 'a.txt']);
+      expect(plan.entries.map((entry) => entry.archivePath)).toEqual(['a.txt', 'b.txt']);
       expect(plan.entries.map((entry) => entry.mode)).toEqual([0o644, 0o644]);
       expect(plan.entries.map((entry) => entry.modifiedAt?.toISOString())).toEqual([
         new Date(0).toISOString(),
