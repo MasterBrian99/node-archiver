@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ArchiveBuilder, ArchiveFormat } from '../types.js';
 import { ArchiveValidationError } from '../validation.js';
@@ -44,6 +47,26 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
           .addText('two', { name: 'same.txt' })
           .preview()
       ).rejects.toThrow(ArchiveValidationError);
+    });
+
+    it('rejects duplicate archive paths introduced by directory expansion', async () => {
+      const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
+      const sourceDirectory = join(tempDirectory, 'input');
+
+      try {
+        await mkdir(sourceDirectory, { recursive: true });
+        await writeFile(join(sourceDirectory, 'same.txt'), 'from directory');
+
+        await expect(
+          factory
+            .createArchiver()
+            .addDirectory(sourceDirectory, { name: 'bundle' })
+            .addText('from text', { name: 'bundle/same.txt' })
+            .preview()
+        ).rejects.toThrow(ArchiveValidationError);
+      } finally {
+        await rm(tempDirectory, { force: true, recursive: true });
+      }
     });
 
     for (const format of V1_ARCHIVE_FORMATS) {
