@@ -44,6 +44,20 @@ describe('Node TAR writer', () => {
     expect(progressEvents.at(-1)).toBe('complete');
   });
 
+  it('returns a readable TAR stream', async () => {
+    const stream = await createArchiver().format('tar').addText('streamed', { name: 'stream.txt' }).stream();
+    const archive = await collectStream(stream);
+
+    expect(parseTar(archive)).toEqual([
+      {
+        content: 'streamed',
+        mode: 0o644,
+        name: 'stream.txt',
+        size: 8
+      }
+    ]);
+  });
+
   it('streams file entries into TAR output', async () => {
     const tempDirectory = await createTempDirectory();
     const sourcePath = join(tempDirectory, 'source.txt');
@@ -117,6 +131,16 @@ async function createTempDirectory(): Promise<string> {
 
   tempDirectories.push(directory);
   return directory;
+}
+
+async function collectStream(stream: NodeJS.ReadableStream): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk));
+  }
+
+  return Buffer.concat(chunks);
 }
 
 interface ParsedTarEntry {

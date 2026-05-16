@@ -13,7 +13,7 @@ import { materializeEntries } from './writers/prepare.js';
 import { createTarStream } from './writers/tar.js';
 import { createTarGzipStream } from './writers/tar-gzip.js';
 import { createZipStream } from './writers/zip.js';
-import type { ArchiveWriteStats, ArchiveWriterOptions, MaterializedArchiveEntry } from './writers/types.js';
+import type { ArchiveWriteStats, MaterializedArchiveEntry } from './writers/types.js';
 import { throwIfAborted } from './writers/types.js';
 
 export const nodeBackendCapabilities: BackendCapabilities = {
@@ -25,7 +25,7 @@ export const nodeBackendCapabilities: BackendCapabilities = {
   supportsManifest: true,
   supportsPreview: true,
   supportsProgress: true,
-  supportsStreaming: false
+  supportsStreaming: true
 };
 
 export class UnsupportedArchiveExecutionError extends Error {
@@ -42,7 +42,7 @@ export function createNodeBackend(): ArchiveBackend {
       return executeArchive(plan, options);
     },
     stream: async (plan: ArchivePlan, options?: StreamOptions): Promise<Readable> => {
-      throw new Error('Stream output is not implemented in @abcd/archiver-node yet.');
+      return createArchiveReadable(plan, options);
     }
   };
 }
@@ -55,11 +55,7 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   const startTime = Date.now();
   const stats = createStats();
   const entries = await materializeEntries(plan, options.signal);
-  const archiveStream = createArchiveStreamFromEntries(plan, entries, {
-    onProgress: options.onProgress,
-    signal: options.signal,
-    stats
-  });
+  const archiveStream = createArchiveReadableFromEntries(plan, entries, options, stats);
   const outputStream = createWriteStream(plan.outputPath, {
     flags: options.overwrite === true ? 'w' : 'wx'
   });
@@ -79,18 +75,40 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   };
 }
 
-function createArchiveStreamFromEntries(
+async function createArchiveReadable(plan: ArchivePlan, options: StreamOptions = {}): Promise<Readable> {
+  const stats = createStats();
+  const entries = await materializeEntries(plan, options.signal);
+
+  return createArchiveReadableFromEntries(plan, entries, options, stats);
+}
+
+function createArchiveReadableFromEntries(
   plan: ArchivePlan,
   entries: readonly MaterializedArchiveEntry[],
-  options: ArchiveWriterOptions
+  options: StreamOptions,
+  stats: ArchiveWriteStats
 ): Readable {
+  throwIfAborted(options.signal);
+
   switch (plan.format) {
     case 'tar':
-      return createTarStream(plan, entries, options);
+      return createTarStream(plan, entries, {
+        onProgress: options.onProgress,
+        signal: options.signal,
+        stats
+      });
     case 'tar.gz':
-      return createTarGzipStream(plan, entries, options);
+      return createTarGzipStream(plan, entries, {
+        onProgress: options.onProgress,
+        signal: options.signal,
+        stats
+      });
     case 'zip':
-      return createZipStream(plan, entries, options);
+      return createZipStream(plan, entries, {
+        onProgress: options.onProgress,
+        signal: options.signal,
+        stats
+      });
   }
 }
 

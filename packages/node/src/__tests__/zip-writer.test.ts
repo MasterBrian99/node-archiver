@@ -49,16 +49,14 @@ describe('Node ZIP writer', () => {
     expect(nodeBackendCapabilities.formats).toContain('zip');
   });
 
-  it('writes stored text entries to a valid ZIP filesystem output', async () => {
-    const tempDirectory = await createTempDirectory();
-    const outputPath = join(tempDirectory, 'stored.zip');
-
-    await createArchiver()
+  it('returns a readable stored ZIP stream', async () => {
+    const stream = await createArchiver()
       .format('zip', { compression: 'store' })
       .addText('streamed', { name: 'stream.txt' })
-      .output(outputPath);
+      .stream();
+    const archive = await collectStream(stream);
 
-    expect(await parseZip(await readFile(outputPath))).toEqual([
+    expect(await parseZip(archive)).toEqual([
       {
         content: 'streamed',
         method: 0,
@@ -90,16 +88,13 @@ describe('Node ZIP writer', () => {
   });
 
   it('uses deterministic ZIP timestamps when requested', async () => {
-    const tempDirectory = await createTempDirectory();
-    const outputPath = join(tempDirectory, 'deterministic.zip');
-
-    await createArchiver()
+    const stream = await createArchiver()
       .format('zip', { compression: 'store' })
       .addText('stable', { name: 'stable.txt' })
       .deterministic()
-      .output(outputPath);
-
-    const centralDirectory = readFirstCentralDirectoryHeader(await readFile(outputPath));
+      .stream();
+    const archive = await collectStream(stream);
+    const centralDirectory = readFirstCentralDirectoryHeader(archive);
 
     expect(centralDirectory.dosDate).toBe(0x0021);
     expect(centralDirectory.dosTime).toBe(0);
@@ -133,6 +128,16 @@ async function createTempDirectory(): Promise<string> {
 
   tempDirectories.push(directory);
   return directory;
+}
+
+async function collectStream(stream: NodeJS.ReadableStream): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk));
+  }
+
+  return Buffer.concat(chunks);
 }
 
 interface ParsedZipEntry {
