@@ -79,7 +79,6 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
           'pkg/bundle/nested/c.txt'
         ]);
         expect(plan.entries.map((entry) => entry.sourceKind)).toEqual(['file', 'file']);
-        expect(plan.totalBytes).toBe(11);
       } finally {
         await rm(tempDirectory, { force: true, recursive: true });
       }

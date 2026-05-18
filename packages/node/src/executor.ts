@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type {
   ArchiveBackend,
@@ -56,19 +56,20 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   const stats = createStats();
   const entries = await materializeEntries(plan, options.signal);
   const archiveStream = createArchiveReadableFromEntries(plan, entries, options, stats);
+  const byteCounter = createByteCounter();
   const outputStream = createWriteStream(plan.outputPath, {
     flags: options.overwrite === true ? 'w' : 'wx'
   });
 
   throwIfAborted(options.signal);
 
-  await pipeline(archiveStream, outputStream, { signal: options.signal });
+  await pipeline(archiveStream, byteCounter, outputStream, { signal: options.signal });
 
   return {
     durationMs: Date.now() - startTime,
     entries: entries.length,
     bytesRead: stats.bytesRead,
-    bytesWritten: stats.bytesWritten,
+    bytesWritten: byteCounter.bytesWritten,
     format: plan.format,
     manifestPath: plan.manifest?.enabled === true ? plan.manifest.path : undefined,
     outputPath: plan.outputPath
@@ -118,4 +119,18 @@ function createStats(): ArchiveWriteStats {
     bytesWritten: 0,
     entriesProcessed: 0
   };
+}
+
+function createByteCounter(): Transform & { readonly bytesWritten: number } {
+  let bytesWritten = 0;
+  const counter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      bytesWritten += chunk.byteLength;
+      callback(null, chunk);
+    }
+  });
+
+  return Object.defineProperty(counter, 'bytesWritten', {
+    get: () => bytesWritten
+  }) as Transform & { readonly bytesWritten: number };
 }
