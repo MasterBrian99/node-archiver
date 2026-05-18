@@ -11,6 +11,7 @@ import type {
   ArchiveSource,
   ArchiveSpec,
   BufferEntryOptions,
+  ChecksumAlgorithm,
   CompressionLevel,
   DirectoryEntryOptions,
   EntryOptions,
@@ -30,6 +31,7 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
   #exclude: string[] = [];
   #deterministic = false;
   #manifest: ManifestSpec | undefined;
+  #checksum: ChecksumAlgorithm | undefined;
   #progressCallbacks: ArchiveProgressCallback[] = [];
 
   constructor(backend: ArchiveBackend) {
@@ -122,6 +124,11 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
     return this;
   }
 
+  checksum(algorithm: ChecksumAlgorithm = 'sha256'): ArchiveBuilder {
+    this.#checksum = algorithm;
+    return this;
+  }
+
   onProgress(callback: ArchiveProgressCallback): ArchiveBuilder {
     this.#progressCallbacks.push(callback);
     return this;
@@ -129,6 +136,7 @@ export class CoreArchiveBuilder implements ArchiveBuilder {
 
   toSpec(): ArchiveSpec {
     return Object.freeze({
+      checksum: this.#checksum,
       compression: this.#compression,
       deterministic: this.#deterministic,
       exclude: Object.freeze([...this.#exclude]),

@@ -42,6 +42,7 @@ export function createArchivePlan(
   assertNoDuplicateArchivePaths(sortedEntries);
 
   return {
+    checksum: spec.checksum,
     compression: spec.compression,
     deterministic: spec.deterministic,
     entries: sortedEntries,

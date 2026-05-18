@@ -161,6 +161,7 @@ export interface ArchiveSpec {
   readonly exclude: readonly string[];
   readonly deterministic: boolean;
   readonly manifest?: ManifestSpec | undefined;
+  readonly checksum?: ChecksumAlgorithm | undefined;
 }
 
 export interface ArchiveEntryPlan {
@@ -181,6 +182,7 @@ export interface ArchivePlan {
   readonly templateContext: TemplateContext;
   readonly deterministic: boolean;
   readonly manifest?: ManifestSpec | undefined;
+  readonly checksum?: ChecksumAlgorithm | undefined;
 }
 
 export interface ArchiveBackend {
@@ -200,6 +202,7 @@ export interface ArchiveBuilder {
   compression(level: CompressionLevel): ArchiveBuilder;
   deterministic(enabled?: boolean): ArchiveBuilder;
   manifest(options?: Partial<ManifestSpec>): ArchiveBuilder;
+  checksum(algorithm?: ChecksumAlgorithm): ArchiveBuilder;
   onProgress(callback: ArchiveProgressCallback): ArchiveBuilder;
   toSpec(): ArchiveSpec;
   preview(pathTemplate?: string, options?: OutputOptions): Promise<ArchivePlan>;

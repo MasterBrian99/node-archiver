@@ -1,4 +1,5 @@
 import { createWriteStream } from 'node:fs';
+import { createHash, type Hash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type {
@@ -56,7 +57,8 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   const stats = createStats();
   const entries = await materializeEntries(plan, options.signal);
   const archiveStream = createArchiveReadableFromEntries(plan, entries, options, stats);
-  const byteCounter = createByteCounter();
+  const checksum = plan.checksum === undefined ? undefined : createHash(plan.checksum);
+  const byteCounter = createByteCounter(checksum);
   const outputStream = createWriteStream(plan.outputPath, {
     flags: options.overwrite === true ? 'w' : 'wx'
   });
@@ -66,6 +68,7 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   await pipeline(archiveStream, byteCounter, outputStream, { signal: options.signal });
 
   return {
+    checksum: checksum?.digest('hex'),
     durationMs: Date.now() - startTime,
     entries: entries.length,
     bytesRead: stats.bytesRead,
@@ -121,11 +124,12 @@ function createStats(): ArchiveWriteStats {
   };
 }
 
-function createByteCounter(): Transform & { readonly bytesWritten: number } {
+function createByteCounter(checksum: Hash | undefined): Transform & { readonly bytesWritten: number } {
   let bytesWritten = 0;
   const counter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytesWritten += chunk.byteLength;
+      checksum?.update(chunk);
       callback(null, chunk);
     }
   });

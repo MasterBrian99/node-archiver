@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import type { ArchiveBuilder, ArchiveFormat, ArchiveProgressEvent } from '../types.js';
+import type { ArchiveBuilder, ArchiveFormat, ArchiveManifest, ArchiveProgressEvent } from '../types.js';
 import { ArchiveValidationError } from '../validation.js';
 
 export interface ConformanceBackendFactory {
@@ -247,6 +248,91 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
             }
           });
 
+          it(`writes a ${format} archive with manifest and checksum options`, async () => {
+            const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
+            const outputPath = join(tempDirectory, `archive-with-manifest.${format}`);
+
+            try {
+              const result = await factory
+                .createArchiver()
+                .format(format)
+                .addText('hello', { name: 'content.txt' })
+                .manifest({ includeFileChecksums: true })
+                .checksum('sha256')
+                .output(outputPath);
+
+              const archive = await readFile(outputPath);
+
+              expect(result).toMatchObject({
+                entries: 2,
+                format,
+                outputPath
+              });
+              expect(result.manifestPath).toBe('manifest.json');
+              expect(result.checksum).toMatch(/^[a-f0-9]{64}$/);
+              expect(result.bytesWritten).toBe(archive.byteLength);
+
+              const manifest = JSON.parse(readArchiveTextEntry(archive, format, 'manifest.json')) as ArchiveManifest;
+              expect(manifest.entries).toEqual([
+                {
+                  checksum: createHash('sha256').update('hello').digest('hex'),
+                  path: 'content.txt',
+                  size: 5
+                }
+              ]);
+
+              if (format === 'tar' || format === 'tar.gz') {
+                expect(readTarEntryNames(archive, format)).toEqual(['content.txt', 'manifest.json']);
+              }
+            } finally {
+              await rm(tempDirectory, { force: true, recursive: true });
+            }
+          });
+
+          it(`writes deterministic manifest metadata for ${format} output`, async () => {
+            const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
+            const outputPath = join(tempDirectory, `deterministic-manifest.${format}`);
+
+            try {
+              await factory
+                .createArchiver()
+                .format(format)
+                .addText('b', { name: 'b.txt' })
+                .addText('a', { name: 'a.txt' })
+                .deterministic()
+                .manifest({ path: 'meta/manifest.json' })
+                .output(outputPath);
+
+              const archive = await readFile(outputPath);
+              const manifest = JSON.parse(readArchiveTextEntry(archive, format, 'meta/manifest.json')) as ArchiveManifest;
+
+              expect(manifest).toEqual({
+                archive: {
+                  createdAt: new Date(0).toISOString(),
+                  deterministic: true,
+                  format
+                },
+                entries: [
+                  {
+                    mode: 0o644,
+                    modifiedAt: new Date(0).toISOString(),
+                    path: 'a.txt',
+                    size: 1
+                  },
+                  {
+                    mode: 0o644,
+                    modifiedAt: new Date(0).toISOString(),
+                    path: 'b.txt',
+                    size: 1
+                  }
+                ]
+              });
+              expect(readArchiveTextEntry(archive, format, 'meta/manifest.json')).toContain('"createdAt": "1970-01-01T00:00:00.000Z"');
+            } finally {
+              await rm(tempDirectory, { force: true, recursive: true });
+            }
+          });
+
           it(`writes a ${format} archive from a large file source`, async () => {
             const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
             const sourcePath = join(tempDirectory, 'large.bin');
@@ -274,6 +360,27 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
 
               if (format === 'tar' || format === 'tar.gz') {
                 expect(readTarEntryNames(archive, format)).toEqual(['large.bin']);
+              }
+            } finally {
+              await rm(tempDirectory, { force: true, recursive: true });
+            }
+          });
+
+          it(`returns checksums that match final ${format} archive bytes`, async () => {
+            const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
+
+            try {
+              for (const algorithm of ['sha256', 'sha512'] as const) {
+                const outputPath = join(tempDirectory, `${algorithm}.${format}`);
+                const result = await factory
+                  .createArchiver()
+                  .format(format)
+                  .addText(`checksummed-${algorithm}`, { name: 'content.txt' })
+                  .checksum(algorithm)
+                  .output(outputPath);
+                const archive = await readFile(outputPath);
+
+                expect(result.checksum).toBe(createHash(algorithm).update(archive).digest('hex'));
               }
             } finally {
               await rm(tempDirectory, { force: true, recursive: true });
@@ -308,6 +415,80 @@ async function collectStream(stream: NodeJS.ReadableStream): Promise<Buffer> {
   }
 
   return Buffer.concat(chunks);
+}
+
+function readArchiveTextEntry(archive: Buffer, format: ArchiveFormat, entryName: string): string {
+  if (format === 'zip') {
+    return readZipTextEntry(archive, entryName);
+  }
+
+  return readTarTextEntry(format === 'tar.gz' ? gunzipSync(archive) : archive, entryName);
+}
+
+function readZipTextEntry(archive: Buffer, entryName: string): string {
+  let offset = 0;
+
+  while (offset + 46 <= archive.byteLength) {
+    if (archive.readUInt32LE(offset) !== 0x02014b50) {
+      offset += 1;
+      continue;
+    }
+
+    const method = archive.readUInt16LE(offset + 10);
+    const compressedSize = archive.readUInt32LE(offset + 20);
+    const nameLength = archive.readUInt16LE(offset + 28);
+    const extraLength = archive.readUInt16LE(offset + 30);
+    const commentLength = archive.readUInt16LE(offset + 32);
+    const localHeaderOffset = archive.readUInt32LE(offset + 42);
+    const name = archive.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+
+    if (name === entryName) {
+      const localNameLength = archive.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLength = archive.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + localNameLength + localExtraLength;
+      const compressedData = archive.subarray(dataStart, dataStart + compressedSize);
+
+      if (method === 0) {
+        return compressedData.toString('utf8');
+      }
+
+      if (method === 8) {
+        return inflateRawSync(compressedData).toString('utf8');
+      }
+
+      throw new Error(`Unsupported ZIP compression method: ${method}`);
+    }
+
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+
+  throw new Error(`ZIP entry not found: ${entryName}`);
+}
+
+function readTarTextEntry(tar: Buffer, entryName: string): string {
+  let offset = 0;
+
+  while (offset + 512 <= tar.byteLength) {
+    const header = tar.subarray(offset, offset + 512);
+
+    if (header.every((byte) => byte === 0)) {
+      break;
+    }
+
+    expect(tarHeaderChecksum(header)).toBe(readTarOctal(header, 148, 8));
+
+    const name = readTarString(header, 0, 100);
+    const size = readTarOctal(header, 124, 12);
+    const dataStart = offset + 512;
+
+    if (name === entryName) {
+      return tar.subarray(dataStart, dataStart + size).toString('utf8');
+    }
+
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+
+  throw new Error(`TAR entry not found: ${entryName}`);
 }
 
 function readTarEntryNames(archive: Buffer, format: ArchiveFormat): string[] {
