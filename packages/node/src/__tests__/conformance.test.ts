@@ -5,7 +5,7 @@ import { createArchiver, nodeBackendCapabilities } from '../index.js';
 const conformanceFactory = {
   createArchiver,
   name: '@abcd/archiver-node',
-  writableFormats: ['tar', 'tar.gz']
+  writableFormats: ['zip', 'tar', 'tar.gz']
 } as const;
 
 defineArchiveApiConformance(Object.assign(conformanceFactory, {
