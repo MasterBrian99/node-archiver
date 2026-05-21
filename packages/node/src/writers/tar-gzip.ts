@@ -11,6 +11,21 @@ export function createTarGzipStream(
   const gzip = createGzip({ level: gzipLevel(plan.compression) });
   const tarStream = createTarStream(plan, entries, options);
 
+  tarStream.on('error', (error) => {
+    gzip.destroy(error);
+  });
+
+  if (options.signal !== undefined) {
+    options.signal.addEventListener(
+      'abort',
+      () => {
+        tarStream.destroy(options.signal?.reason);
+        gzip.destroy(options.signal?.reason);
+      },
+      { once: true }
+    );
+  }
+
   return tarStream.pipe(gzip);
 }
 
