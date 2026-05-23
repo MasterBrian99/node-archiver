@@ -1,9 +1,12 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { gunzip } from 'node:zlib';
+import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createArchiver } from '../index.js';
 
+const gunzipAsync = promisify(gunzip);
 const tempDirectories: string[] = [];
 
 describe('Node TAR writer', () => {
@@ -77,6 +80,25 @@ describe('Node TAR writer', () => {
     ]);
   });
 
+  it('normalizes TAR file source metadata in deterministic mode', async () => {
+    const tempDirectory = await createTempDirectory();
+    const sourcePath = join(tempDirectory, 'source.txt');
+    const outputPath = join(tempDirectory, 'deterministic.tar');
+
+    await writeFile(sourcePath, 'from disk');
+    await chmod(sourcePath, 0o755);
+    await utimes(sourcePath, new Date('2026-05-15T03:10:20.000Z'), new Date('2026-05-15T03:10:20.000Z'));
+
+    await createArchiver().format('tar').addFile(sourcePath, { name: 'source.txt' }).deterministic().output(outputPath);
+
+    expect(readFirstTarHeader(await readFile(outputPath))).toEqual({
+      mode: 0o644,
+      mtime: 0,
+      name: 'source.txt',
+      size: 9
+    });
+  });
+
   it('writes buffer entries to TAR output', async () => {
     const tempDirectory = await createTempDirectory();
     const outputPath = join(tempDirectory, 'buffer.tar');
@@ -94,6 +116,41 @@ describe('Node TAR writer', () => {
         size: 8
       }
     ]);
+  });
+
+  it('writes a deterministic manifest entry to TAR output', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'manifest.tar');
+
+    const result = await createArchiver()
+      .format('tar')
+      .addText('hello', { name: 'content.txt' })
+      .deterministic()
+      .manifest({ path: 'meta/manifest.json' })
+      .output(outputPath);
+    const entries = parseTar(await readFile(outputPath));
+    const manifestEntry = entries.find((entry) => entry.name === 'meta/manifest.json');
+
+    expect(result).toMatchObject({
+      entries: 2,
+      manifestPath: 'meta/manifest.json'
+    });
+    expect(manifestEntry).toBeDefined();
+    expect(JSON.parse(manifestEntry?.content ?? '')).toEqual({
+      archive: {
+        createdAt: new Date(0).toISOString(),
+        deterministic: true,
+        format: 'tar'
+      },
+      entries: [
+        {
+          mode: 0o644,
+          modifiedAt: new Date(0).toISOString(),
+          path: 'content.txt',
+          size: 5
+        }
+      ]
+    });
   });
 
   it('does not overwrite existing output unless requested', async () => {
@@ -124,6 +181,94 @@ describe('Node TAR writer', () => {
     ).rejects.toThrow();
     await expect(readFile(outputPath)).rejects.toThrow();
   });
+
+  it('returns a gzip-compressed TAR stream for tar.gz', async () => {
+    const stream = await createArchiver().format('tar.gz').addText('compressed', { name: 'content.txt' }).stream();
+    const archive = await gunzipAsync(await collectStream(stream));
+
+    expect(parseTar(archive)).toEqual([
+      {
+        content: 'compressed',
+        mode: 0o644,
+        name: 'content.txt',
+        size: 10
+      }
+    ]);
+  });
+
+  it('writes gzip-compressed TAR filesystem output for tar.gz', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'archive.tar.gz');
+
+    const result = await createArchiver()
+      .format('tar.gz', { compression: 'fast' })
+      .addText('compressed file', { name: 'content.txt' })
+      .output(outputPath);
+    const archive = await gunzipAsync(await readFile(outputPath));
+
+    expect(result.format).toBe('tar.gz');
+    expect(parseTar(archive)).toEqual([
+      {
+        content: 'compressed file',
+        mode: 0o644,
+        name: 'content.txt',
+        size: 15
+      }
+    ]);
+  });
+
+  it('emits progress events for TAR.GZ filesystem output', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'archive.tar.gz');
+    const progressEvents: string[] = [];
+
+    await createArchiver()
+      .format('tar.gz')
+      .addText('compressed file', { name: 'content.txt' })
+      .output(outputPath, { onProgress: (event) => progressEvents.push(event.phase) });
+
+    expect(progressEvents).toContain('writing');
+    expect(progressEvents.at(-1)).toBe('complete');
+  });
+
+  it('honors an already-aborted signal before creating TAR.GZ output', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'archive.tar.gz');
+    const controller = new AbortController();
+
+    controller.abort();
+
+    await expect(
+      createArchiver()
+        .format('tar.gz')
+        .addText('new', { name: 'new.txt' })
+        .output(outputPath, { signal: controller.signal })
+    ).rejects.toThrow();
+    await expect(readFile(outputPath)).rejects.toThrow();
+  });
+
+  it('rejects TAR.GZ streams when aborted during writing', async () => {
+    const tempDirectory = await createTempDirectory();
+    const sourcePath = join(tempDirectory, 'large.txt');
+    const controller = new AbortController();
+    const abortReason = new Error('stop archiving');
+
+    await writeFile(sourcePath, Buffer.alloc(1024 * 1024, 'a'));
+
+    const stream = await createArchiver()
+      .format('tar.gz')
+      .addFile(sourcePath, { name: 'large.txt' })
+      .stream({
+        onProgress: (event) => {
+          if (event.phase === 'writing' && event.bytesWritten > 0 && !controller.signal.aborted) {
+            controller.abort(abortReason);
+          }
+        },
+        signal: controller.signal
+      });
+
+    await expect(collectStream(stream)).rejects.toThrow(/aborted|stop archiving/i);
+  });
 });
 
 async function createTempDirectory(): Promise<string> {
@@ -148,6 +293,30 @@ interface ParsedTarEntry {
   readonly mode: number;
   readonly size: number;
   readonly content: string;
+}
+
+interface ParsedTarHeader {
+  readonly name: string;
+  readonly mode: number;
+  readonly mtime: number;
+  readonly size: number;
+}
+
+function readFirstTarHeader(archive: Buffer): ParsedTarHeader {
+  if (archive.byteLength < 512) {
+    throw new Error('TAR archive is missing its first header.');
+  }
+
+  const header = archive.subarray(0, 512);
+  const name = readNullTerminatedString(header.subarray(0, 100));
+  const prefix = readNullTerminatedString(header.subarray(345, 500));
+
+  return {
+    mode: Number.parseInt(readNullTerminatedString(header.subarray(100, 108)).trim(), 8),
+    mtime: Number.parseInt(readNullTerminatedString(header.subarray(136, 148)).trim(), 8),
+    name: prefix.length === 0 ? name : `${prefix}/${name}`,
+    size: Number.parseInt(readNullTerminatedString(header.subarray(124, 136)).trim(), 8)
+  };
 }
 
 function parseTar(archive: Buffer): ParsedTarEntry[] {
