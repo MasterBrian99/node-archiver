@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { gunzip } from 'node:zlib';
 import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -151,6 +152,20 @@ describe('Node TAR writer', () => {
         }
       ]
     });
+  });
+
+  it('returns the requested checksum for TAR filesystem output', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'checksum.tar');
+
+    const result = await createArchiver()
+      .format('tar')
+      .addText('checksummed', { name: 'content.txt' })
+      .checksum('sha256')
+      .output(outputPath);
+    const archive = await readFile(outputPath);
+
+    expect(result.checksum).toBe(createHash('sha256').update(archive).digest('hex'));
   });
 
   it('does not overwrite existing output unless requested', async () => {
