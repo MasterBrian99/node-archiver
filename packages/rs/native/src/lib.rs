@@ -130,5 +130,79 @@ fn execute_writer_plan(plan: &WriterArchivePlan, overwrite: bool) -> WriterResul
         return Err(format!("output path already exists: {}", plan.output_path));
     }
 
-    Err(format!("unsupported format: {}", plan.format))
+    match plan.format.as_str() {
+        "tar" => execute_tar(plan),
+        _ => Err(format!("unsupported format: {}", plan.format)),
+    }
+}
+
+fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
+    let start = std::time::Instant::now();
+    let mut bytes_read: i64 = 0;
+
+    let file = std::fs::File::create(&plan.output_path)
+        .map_err(|e| format!("failed to create archive: {}", e))?;
+    let mut walker = tar::Builder::new(file);
+
+    for entry in &plan.entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(&entry.archive_path)
+            .map_err(|e| format!("failed to set path: {}", e))?;
+
+        let mode = entry.mode.unwrap_or(0o644) as u32;
+        header.set_mode(mode);
+
+        let mtime = entry
+            .modified_at
+            .unwrap_or(if plan.deterministic { 0 } else { 0 }) as u64;
+        header.set_mtime(mtime);
+
+        let size = entry.size.unwrap_or(0) as u64;
+        header.set_size(size);
+
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_cksum();
+
+        if let Some(data) = &entry.source_data {
+            walker.append(&header, std::io::Cursor::new(data.as_slice()))
+                .map_err(|e| format!("failed to write entry: {}", e))?;
+            bytes_read += data.len() as i64;
+        } else if let Some(path) = &entry.source_path {
+            let mut header_for_file = tar::Header::new_gnu();
+            header_for_file.set_path(&entry.archive_path)
+                .map_err(|e| format!("failed to set path: {}", e))?;
+            header_for_file.set_mode(mode);
+            header_for_file.set_mtime(mtime);
+            header_for_file.set_size(size);
+            header_for_file.set_entry_type(tar::EntryType::Regular);
+            header_for_file.set_cksum();
+
+            let mut f = std::fs::File::open(path)
+                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
+            walker.append(&header_for_file, &mut f)
+                .map_err(|e| format!("failed to write file entry: {}", e))?;
+            bytes_read += size as i64;
+        } else {
+            walker.append(&header, &[] as &[u8])
+                .map_err(|e| format!("failed to write empty entry: {}", e))?;
+        }
+    }
+
+    walker.finish()
+        .map_err(|e| format!("failed to finish archive: {}", e))?;
+
+    let duration_ms = start.elapsed().as_millis() as i64;
+    let bytes_written = std::fs::metadata(&plan.output_path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(0);
+
+    Ok(WriterArchiveResult {
+        format: plan.format.clone(),
+        output_path: plan.output_path.clone(),
+        entries: plan.entries.len() as i32,
+        bytes_read,
+        bytes_written,
+        duration_ms,
+        checksum: None,
+    })
 }
