@@ -1,5 +1,6 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
+use std::io::Write;
 
 type WriterResult<T> = std::result::Result<T, String>;
 
@@ -133,6 +134,7 @@ fn execute_writer_plan(plan: &WriterArchivePlan, overwrite: bool) -> WriterResul
     match plan.format.as_str() {
         "tar" => execute_tar(plan),
         "tar.gz" => execute_tar_gzip(plan),
+        "zip" => execute_zip(plan),
         _ => Err(format!("unsupported format: {}", plan.format)),
     }
 }
@@ -190,6 +192,51 @@ fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
     }
 
     walker.finish()
+        .map_err(|e| format!("failed to finish archive: {}", e))?;
+
+    let duration_ms = start.elapsed().as_millis() as i64;
+    let bytes_written = std::fs::metadata(&plan.output_path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(0);
+
+    Ok(WriterArchiveResult {
+        format: plan.format.clone(),
+        output_path: plan.output_path.clone(),
+        entries: plan.entries.len() as i32,
+        bytes_read,
+        bytes_written,
+        duration_ms,
+        checksum: None,
+    })
+}
+
+fn execute_zip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
+    let start = std::time::Instant::now();
+    let file = std::fs::File::create(&plan.output_path)
+        .map_err(|e| format!("failed to create archive: {}", e))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let base_options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut bytes_read: i64 = 0;
+
+    for entry in &plan.entries {
+        zip.start_file(&entry.archive_path, base_options)
+            .map_err(|e| format!("failed to start file: {}", e))?;
+
+        if let Some(data) = &entry.source_data {
+            zip.write(data)
+                .map_err(|e| format!("failed to write entry: {}", e))?;
+            bytes_read += data.len() as i64;
+        } else if let Some(path) = &entry.source_path {
+            let mut f = std::fs::File::open(path)
+                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
+            std::io::copy(&mut f, &mut zip)
+                .map_err(|e| format!("failed to write file entry: {}", e))?;
+            bytes_read += entry.size.unwrap_or(0);
+        }
+    }
+
+    zip.finish()
         .map_err(|e| format!("failed to finish archive: {}", e))?;
 
     let duration_ms = start.elapsed().as_millis() as i64;
