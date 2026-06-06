@@ -126,6 +126,46 @@ fn native_entry_to_writer_entry(entry: &NativeArchiveEntry) -> WriterArchiveEntr
     }
 }
 
+fn compute_checksum(path: &str, algorithm: &str) -> WriterResult<Option<String>> {
+    let data = std::fs::read(path)
+        .map_err(|e| format!("failed to read file for checksum: {}", e))?;
+
+    match algorithm {
+        "sha256" => {
+            use sha2::{Sha256, Digest};
+            let mut hasher = Sha256::new();
+            hasher.update(&data);
+            let result = hasher.finalize();
+            Ok(Some(hex::encode(result)))
+        }
+        "sha512" => {
+            use sha2::{Sha512, Digest};
+            let mut hasher = Sha512::new();
+            hasher.update(&data);
+            let result = hasher.finalize();
+            Ok(Some(hex::encode(result)))
+        }
+        _ => Ok(None)
+    }
+}
+
+fn finish_and_checksum(
+    output_path: &str,
+    checksum_algorithm: &Option<String>
+) -> WriterResult<(i64, Option<String>)> {
+    let bytes_written = std::fs::metadata(output_path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(0);
+
+    let checksum = if let Some(algorithm) = checksum_algorithm {
+        compute_checksum(output_path, algorithm)?
+    } else {
+        None
+    };
+
+    Ok((bytes_written, checksum))
+}
+
 fn execute_writer_plan(plan: &WriterArchivePlan, overwrite: bool) -> WriterResult<WriterArchiveResult> {
     if !overwrite && std::path::Path::new(&plan.output_path).exists() {
         return Err(format!("output path already exists: {}", plan.output_path));
@@ -195,9 +235,8 @@ fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
         .map_err(|e| format!("failed to finish archive: {}", e))?;
 
     let duration_ms = start.elapsed().as_millis() as i64;
-    let bytes_written = std::fs::metadata(&plan.output_path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+
+    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
 
     Ok(WriterArchiveResult {
         format: plan.format.clone(),
@@ -206,7 +245,7 @@ fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
         bytes_read,
         bytes_written,
         duration_ms,
-        checksum: None,
+        checksum,
     })
 }
 
@@ -240,9 +279,8 @@ fn execute_zip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
         .map_err(|e| format!("failed to finish archive: {}", e))?;
 
     let duration_ms = start.elapsed().as_millis() as i64;
-    let bytes_written = std::fs::metadata(&plan.output_path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+
+    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
 
     Ok(WriterArchiveResult {
         format: plan.format.clone(),
@@ -251,7 +289,7 @@ fn execute_zip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
         bytes_read,
         bytes_written,
         duration_ms,
-        checksum: None,
+        checksum,
     })
 }
 
@@ -309,9 +347,8 @@ fn execute_tar_gzip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResul
         .map_err(|e| format!("failed to finish tar builder: {}", e))?;
 
     let duration_ms = start.elapsed().as_millis() as i64;
-    let bytes_written = std::fs::metadata(&plan.output_path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+
+    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
 
     Ok(WriterArchiveResult {
         format: plan.format.clone(),
@@ -320,6 +357,6 @@ fn execute_tar_gzip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResul
         bytes_read,
         bytes_written,
         duration_ms,
-        checksum: None,
+        checksum,
     })
 }
