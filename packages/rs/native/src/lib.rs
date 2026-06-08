@@ -344,7 +344,9 @@ fn execute_tar_gzip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResul
     }
 
     let _encoder = walker.into_inner()
-        .map_err(|e| format!("failed to finish tar builder: {}", e))?;
+        .map_err(|e| format!("failed to finish tar builder: {}", e))?
+        .finish()
+        .map_err(|e| format!("failed to finish gzip encoder: {}", e))?;
 
     let duration_ms = start.elapsed().as_millis() as i64;
 
