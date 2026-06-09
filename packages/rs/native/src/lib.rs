@@ -179,6 +179,186 @@ fn execute_writer_plan(plan: &WriterArchivePlan, overwrite: bool) -> WriterResul
     }
 }
 
+#[cfg(all(test, feature = "test-noop"))]
+mod tests {
+    use super::*;
+    use std::fs::{self, File};
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn execute_archive_rejects_unsupported_formats() {
+        let temp = TestTempDir::new("unsupported");
+        let output_path = temp.path("archive.rar");
+        let error = execute_writer_plan(
+            &test_plan("rar", output_path.to_string_lossy().as_ref(), vec![]),
+            false
+        )
+        .expect_err("unsupported format should fail");
+
+        assert!(error.to_string().contains("unsupported format"));
+    }
+
+    #[test]
+    fn execute_archive_does_not_overwrite_without_permission() {
+        let temp = TestTempDir::new("overwrite");
+        let output_path = temp.path("archive.zip");
+
+        fs::write(&output_path, b"existing").expect("write existing output");
+
+        let error = execute_writer_plan(
+            &test_plan(
+                "zip",
+                output_path.to_string_lossy().as_ref(),
+                vec![inline_entry("content.txt", b"new content")]
+            ),
+            false
+        )
+        .expect_err("overwrite should fail");
+
+        assert!(error.to_string().contains("already exists"));
+        assert_eq!(fs::read(&output_path).expect("read existing output"), b"existing");
+
+        let result = execute_writer_plan(
+            &test_plan(
+                "zip",
+                output_path.to_string_lossy().as_ref(),
+                vec![inline_entry("content.txt", b"new content")]
+            ),
+            true
+        )
+        .expect("explicit overwrite should succeed");
+
+        assert_eq!(result.entries, 1);
+        assert!(result.bytes_written > 0);
+    }
+
+    #[test]
+    fn execute_archive_writes_valid_tar_and_tar_gzip_outputs() {
+        let temp = TestTempDir::new("tar-valid");
+
+        for format in ["tar", "tar.gz"] {
+            let output_path = temp.path(&format!("archive.{}", format));
+            let source_path = temp.path(&format!("source-{}.txt", format));
+
+            fs::write(&source_path, b"from disk").expect("write source");
+
+            let result = execute_writer_plan(
+                &test_plan(
+                    format,
+                    output_path.to_string_lossy().as_ref(),
+                    vec![
+                        inline_entry("inline.txt", b"from memory"),
+                        file_entry("disk.txt", source_path.to_string_lossy().as_ref(), 9),
+                    ]
+                ),
+                false
+            )
+            .expect("archive should be written");
+
+            assert_eq!(result.entries, 2);
+            assert_eq!(result.bytes_read, 20);
+            assert_eq!(
+                read_tar_entries(&output_path, format == "tar.gz"),
+                vec![
+                    ("inline.txt".to_string(), b"from memory".to_vec()),
+                    ("disk.txt".to_string(), b"from disk".to_vec()),
+                ]
+            );
+        }
+    }
+
+    fn test_plan(format: &str, output_path: &str, entries: Vec<WriterArchiveEntry>) -> WriterArchivePlan {
+        WriterArchivePlan {
+            checksum: None,
+            deterministic: true,
+            entries,
+            format: format.to_string(),
+            output_path: output_path.to_string(),
+        }
+    }
+
+    fn inline_entry(path: &str, data: &[u8]) -> WriterArchiveEntry {
+        WriterArchiveEntry {
+            archive_path: path.to_string(),
+            mode: Some(0o600),
+            modified_at: Some(0),
+            size: Some(data.len() as i64),
+            source_data: Some(data.to_vec()),
+            source_path: None,
+        }
+    }
+
+    fn file_entry(path: &str, source_path: &str, size: i64) -> WriterArchiveEntry {
+        WriterArchiveEntry {
+            archive_path: path.to_string(),
+            mode: Some(0o644),
+            modified_at: Some(0),
+            size: Some(size),
+            source_data: None,
+            source_path: Some(source_path.to_string()),
+        }
+    }
+
+    fn read_tar_entries(path: &Path, gzipped: bool) -> Vec<(String, Vec<u8>)> {
+        let file = File::open(path).expect("open tar archive");
+        let reader: Box<dyn Read> = if gzipped {
+            Box::new(flate2::read::GzDecoder::new(file))
+        } else {
+            Box::new(file)
+        };
+        let mut archive = tar::Archive::new(reader);
+        let mut entries = Vec::new();
+
+        for entry in archive.entries().expect("read tar entries") {
+            let mut entry = entry.expect("read tar entry");
+            let path = entry
+                .path()
+                .expect("read tar path")
+                .to_string_lossy()
+                .into_owned();
+            let mut content = Vec::new();
+
+            entry.read_to_end(&mut content).expect("read tar entry content");
+            entries.push((path, content));
+        }
+
+        entries
+    }
+
+    struct TestTempDir {
+        path: PathBuf,
+    }
+
+    impl TestTempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "archiver-rs-native-{}-{}-{}",
+                name,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("system clock should be after epoch")
+                    .as_nanos()
+            ));
+
+            fs::create_dir_all(&path).expect("create temp directory");
+
+            Self { path }
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.path.join(name)
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
     let start = std::time::Instant::now();
     let mut bytes_read: i64 = 0;
