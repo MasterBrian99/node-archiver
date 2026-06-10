@@ -268,9 +268,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn execute_archive_writes_valid_zip_with_deterministic_metadata() {
+        let temp = TestTempDir::new("zip-valid");
+        let output_path = temp.path("archive.zip");
+
+        let result = execute_writer_plan(
+            &test_plan(
+                "zip",
+                output_path.to_string_lossy().as_ref(),
+                vec![inline_entry("stable.txt", b"stable")]
+            ),
+            false
+        )
+        .expect("zip should be written");
+
+        let entries = read_zip_entries(&output_path);
+
+        assert_eq!(result.entries, 1);
+        assert_eq!(result.bytes_read, 6);
+        assert_eq!(entries, vec![("stable.txt".to_string(), b"stable".to_vec())]);
+    }
+
+    #[test]
+    fn execute_archive_returns_sha256_and_sha512_checksums() {
+        let temp = TestTempDir::new("checksum");
+
+        for algorithm in ["sha256", "sha512"] {
+            let output_path = temp.path(&format!("archive-{}.zip", algorithm));
+            let result = execute_writer_plan(
+                &test_plan_with_checksum(
+                    "zip",
+                    output_path.to_string_lossy().as_ref(),
+                    vec![inline_entry("content.txt", b"checksummed")],
+                    algorithm
+                ),
+                false
+            )
+            .expect("zip should be written");
+            let checksum = result.checksum.expect("checksum should be returned");
+
+            match algorithm {
+                "sha256" => assert_eq!(checksum.len(), 64),
+                "sha512" => assert_eq!(checksum.len(), 128),
+                _ => unreachable!(),
+            }
+            assert!(checksum.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+    }
+
     fn test_plan(format: &str, output_path: &str, entries: Vec<WriterArchiveEntry>) -> WriterArchivePlan {
         WriterArchivePlan {
             checksum: None,
+            deterministic: true,
+            entries,
+            format: format.to_string(),
+            output_path: output_path.to_string(),
+        }
+    }
+
+    fn test_plan_with_checksum(
+        format: &str,
+        output_path: &str,
+        entries: Vec<WriterArchiveEntry>,
+        algorithm: &str
+    ) -> WriterArchivePlan {
+        WriterArchivePlan {
+            checksum: Some(algorithm.to_string()),
             deterministic: true,
             entries,
             format: format.to_string(),
@@ -321,6 +385,22 @@ mod tests {
 
             entry.read_to_end(&mut content).expect("read tar entry content");
             entries.push((path, content));
+        }
+
+        entries
+    }
+
+    fn read_zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
+        let file = File::open(path).expect("open zip archive");
+        let mut archive = zip::ZipArchive::new(file).expect("open zip reader");
+        let mut entries = Vec::new();
+
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("read zip entry");
+            let mut content = Vec::new();
+
+            entry.read_to_end(&mut content).expect("read zip entry content");
+            entries.push((entry.name().to_string(), content));
         }
 
         entries
