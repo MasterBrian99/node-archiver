@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import type { ArchiveBackend, BackendCapabilities } from '@abcd/archiver-core';
 
 interface NativeArchiveEntry {
@@ -43,6 +46,47 @@ interface NativeArchiveResult {
 interface NativeModule {
   executeArchive: (plan: NativeArchivePlan, overwrite: boolean) => Promise<NativeArchiveResult>;
   nativeBackendName: () => string;
+}
+
+function findNativeBinary(): string {
+  const platform = process.platform;
+  const arch = process.arch;
+  const require = createRequire(import.meta.url);
+  const pkgDir = dirname(require.resolve('../package.json'));
+
+  const candidates = [
+    join(pkgDir, 'native', 'archiver_rs_native.' + platform + '-' + arch + '-gnu.node'),
+    join(pkgDir, 'native', 'archiver_rs_native.' + platform + '-' + arch + '.node'),
+    join(pkgDir, 'native', 'target', 'release', 'archiver_rs_native.node'),
+    join(process.cwd(), 'packages', 'rs', 'native', 'archiver_rs_native.' + platform + '-' + arch + '-gnu.node'),
+    join(pkgDir, 'npm', platform + '-' + arch + '-gnu', 'archiver_rs_native.' + platform + '-' + arch + '-gnu.node'),
+    join(pkgDir, 'npm', platform + '-' + arch, 'archiver_rs_native.' + platform + '-' + arch + '.node'),
+    join(pkgDir, 'npm', platform + '-' + arch + '-gnu', 'archiver_rs_native.node'),
+    join(pkgDir, 'npm', platform + '-' + arch, 'archiver_rs_native.node'),
+    join(process.cwd(), 'packages', 'rs', 'npm', platform + '-' + arch + '-gnu', 'archiver_rs_native.' + platform + '-' + arch + '-gnu.node'),
+    join(process.cwd(), 'packages', 'rs', 'npm', platform + '-' + arch + '-gnu', 'archiver_rs_native.node'),
+  ];
+
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      return p;
+    }
+  }
+
+  const available = candidates.map(p => p + ' -> ' + existsSync(p)).join('\n  ');
+  throw new Error('Could not find native binary. Checked:\n  ' + available);
+}
+
+let nativeModule: NativeModule | undefined;
+
+function getNativeExports(): NativeModule {
+  if (nativeModule === undefined) {
+    const nativePath = findNativeBinary();
+    const require = createRequire(import.meta.url);
+    const loaded = require(nativePath);
+    nativeModule = loaded as unknown as NativeModule;
+  }
+  return nativeModule;
 }
 
 export const rustBackendCapabilities: BackendCapabilities = {
