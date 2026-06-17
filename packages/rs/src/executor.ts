@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import type { ArchiveBackend, BackendCapabilities } from '@abcd/archiver-core';
+import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, BackendCapabilities } from '@abcd/archiver-core';
 
 interface NativeArchiveEntry {
   sourceKind: string;
@@ -87,6 +87,37 @@ function getNativeExports(): NativeModule {
     nativeModule = loaded as unknown as NativeModule;
   }
   return nativeModule;
+}
+
+function planToNative(plan: ArchivePlan): NativeArchivePlan {
+  const entries: NativeArchiveEntry[] = plan.entries.map((entry: ArchiveEntryPlan) => {
+    const size = entry.size ?? (entry.sourcePath === undefined ? undefined : statSync(entry.sourcePath).size);
+
+    return {
+      sourceKind: entry.sourceKind,
+      sourcePath: entry.sourcePath,
+      sourceData: entry.sourceData !== undefined ? Buffer.from(entry.sourceData.buffer, entry.sourceData.byteOffset, entry.sourceData.byteLength) : undefined,
+      archivePath: entry.archivePath,
+      size,
+      mode: entry.mode,
+      modifiedAt: entry.modifiedAt !== undefined ? entry.modifiedAt.getTime() : undefined
+    };
+  });
+
+  return {
+    format: plan.format,
+    outputPath: plan.outputPath,
+    entries,
+    deterministic: plan.deterministic,
+    manifest: plan.manifest
+      ? {
+          enabled: plan.manifest.enabled,
+          path: plan.manifest.path,
+          includeFileChecksums: plan.manifest.includeFileChecksums
+        }
+      : undefined,
+    checksum: plan.checksum ? { algorithm: plan.checksum } : undefined
+  };
 }
 
 export const rustBackendCapabilities: BackendCapabilities = {
