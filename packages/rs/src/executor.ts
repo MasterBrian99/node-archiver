@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, BackendCapabilities } from '@abcd/archiver-core';
+import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveResult, BackendCapabilities, OutputOptions } from '@abcd/archiver-core';
 
 interface NativeArchiveEntry {
   sourceKind: string;
@@ -142,11 +142,30 @@ export class UnsupportedNativeArchiveExecutionError extends Error {
 export function createRustBackend(): ArchiveBackend {
   return {
     capabilities: rustBackendCapabilities,
-    execute: async () => {
-      throw new Error('Native archive execution is not wired up yet.');
+    execute: async (plan: ArchivePlan, options?: OutputOptions): Promise<ArchiveResult> => {
+      return executeArchive(plan, options);
     },
     stream: async () => {
-      throw new Error('Native archive execution is not wired up yet.');
+      throw new Error('Stream output is not implemented in @abcd/archiver-rs yet.');
     }
+  };
+}
+
+async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): Promise<ArchiveResult> {
+  const native = getNativeExports();
+  const nativePlan = planToNative(plan);
+  const startTime = Date.now();
+
+  const resultRaw: any = await native.executeArchive(nativePlan, options.overwrite ?? false);
+
+  return {
+    checksum: resultRaw.checksum,
+    durationMs: resultRaw.durationMs,
+    entries: resultRaw.entries,
+    bytesRead: resultRaw.bytesRead,
+    bytesWritten: resultRaw.bytesWritten,
+    format: resultRaw.format as ArchiveResult['format'],
+    manifestPath: plan.manifest?.enabled === true ? plan.manifest.path : undefined,
+    outputPath: resultRaw.outputPath
   };
 }
