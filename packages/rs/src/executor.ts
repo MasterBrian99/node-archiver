@@ -3,6 +3,14 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveResult, BackendCapabilities, OutputOptions } from '@abcd/archiver-core';
 
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    const error = new Error('Operation was aborted');
+    error.name = 'AbortError';
+    throw error;
+  }
+}
+
 interface NativeArchiveEntry {
   sourceKind: string;
   sourcePath: string | undefined;
@@ -152,6 +160,8 @@ export function createRustBackend(): ArchiveBackend {
 }
 
 async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): Promise<ArchiveResult> {
+  throwIfAborted(options.signal);
+
   const native = getNativeExports();
   const nativePlan = planToNative(plan);
   const startTime = Date.now();
