@@ -1,7 +1,10 @@
-import { existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { mkdtemp as mkdtempCallback, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveResult, BackendCapabilities, OutputOptions } from '@abcd/archiver-core';
+import { Readable } from 'node:stream';
+import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveResult, BackendCapabilities, OutputOptions, StreamOptions } from '@abcd/archiver-core';
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) {
@@ -153,10 +156,28 @@ export function createRustBackend(): ArchiveBackend {
     execute: async (plan: ArchivePlan, options?: OutputOptions): Promise<ArchiveResult> => {
       return executeArchive(plan, options);
     },
-    stream: async () => {
-      throw new Error('Stream output is not implemented in @abcd/archiver-rs yet.');
+    stream: async (plan: ArchivePlan, options?: StreamOptions): Promise<Readable> => {
+      return createArchiveStream(plan, options);
     }
   };
+}
+
+async function createArchiveStream(plan: ArchivePlan, options: StreamOptions = {}): Promise<Readable> {
+  throwIfAborted(options.signal);
+
+  const native = getNativeExports();
+  const nativePlan = planToNative(plan);
+
+  if (!nativePlan.outputPath) {
+    const tempDir = await mkdtempCallback(join(tmpdir(), 'archiver-rs-stream-'));
+    nativePlan.outputPath = join(tempDir, 'archive.tar');
+  }
+
+  const nativeResult: any = await native.executeArchive(nativePlan, false);
+
+  throwIfAborted(options.signal);
+
+  return createReadStream(nativeResult.outputPath, { signal: options.signal });
 }
 
 async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): Promise<ArchiveResult> {
