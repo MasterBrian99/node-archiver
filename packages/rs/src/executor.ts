@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
-import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveResult, BackendCapabilities, OutputOptions, StreamOptions } from '@abcd/archiver-core';
+import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveProgressEvent, ArchiveResult, BackendCapabilities, OutputOptions, StreamOptions } from '@abcd/archiver-core';
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) {
@@ -187,9 +187,17 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   const nativePlan = planToNative(plan);
   const startTime = Date.now();
 
-  const resultRaw: any = await native.executeArchive(nativePlan, options.overwrite ?? false);
+  emitProgress(options, {
+    bytesRead: 0,
+    bytesWritten: 0,
+    elapsedMs: 0,
+    entriesProcessed: 0,
+    phase: 'writing',
+    totalEntries: plan.entries.length
+  });
 
-  return {
+  const resultRaw: any = await native.executeArchive(nativePlan, options.overwrite ?? false);
+  const result = {
     checksum: resultRaw.checksum,
     durationMs: resultRaw.durationMs,
     entries: resultRaw.entries,
@@ -199,4 +207,36 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
     manifestPath: plan.manifest?.enabled === true ? plan.manifest.path : undefined,
     outputPath: resultRaw.outputPath
   };
+  let bytesRead = 0;
+
+  for (const [index, entry] of plan.entries.entries()) {
+    bytesRead += entry.size ?? entry.sourceData?.byteLength ?? 0;
+    emitProgress(options, {
+      bytesRead,
+      bytesWritten: 0,
+      currentEntry: entry.archivePath,
+      elapsedMs: Date.now() - startTime,
+      entriesProcessed: Math.min(index + 1, result.entries),
+      phase: 'writing',
+      totalEntries: plan.entries.length
+    });
+  }
+
+  emitProgress(options, {
+    bytesRead: result.bytesRead,
+    bytesWritten: result.bytesWritten,
+    elapsedMs: Date.now() - startTime,
+    entriesProcessed: result.entries,
+    phase: 'complete',
+    totalEntries: plan.entries.length
+  });
+
+  return result;
+}
+
+function emitProgress(
+  options: Pick<OutputOptions | StreamOptions, 'onProgress'>,
+  event: ArchiveProgressEvent
+): void {
+  options.onProgress?.(event);
 }
