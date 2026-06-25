@@ -4,7 +4,7 @@ import { createArchiver, rustBackendCapabilities } from '../index.js';
 const conformanceFactory = {
   createArchiver,
   name: '@abcd/archiver-rs',
-  writableFormats: []
+  writableFormats: ['zip', 'tar', 'tar.gz']
 } as const;
 
 defineArchiveApiConformance(Object.assign(conformanceFactory, {
