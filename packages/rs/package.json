@@ -1,0 +1,49 @@
+{
+  "name": "@abcd/archiver-rs",
+  "version": "0.0.0",
+  "type": "module",
+  "private": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "native",
+    "npm"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:native": "cd native && napi build --package-json-path ../package.json --platform --release",
+    "build:native:debug": "cd native && napi build --package-json-path ../package.json",
+    "create-npm-dirs:native": "napi create-npm-dirs",
+    "artifacts:native": "napi artifacts --package-json-path package.json --output-dir native --npm-dir npm",
+    "clean": "rimraf dist tsconfig.tsbuildinfo native/target",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "prepublish:native": "napi pre-publish",
+    "test": "vitest run",
+    "test:native": "cd native && cargo test --features test-noop",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "version:native": "napi version"
+  },
+  "napi": {
+    "binaryName": "archiver_rs_native",
+    "targets": [
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "dependencies": {
+    "@abcd/archiver-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0"
+  }
+}

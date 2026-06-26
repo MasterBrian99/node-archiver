@@ -1,0 +1,24 @@
+[package]
+name = "archiver_rs_native"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+test-noop = ["napi/noop"]
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+tar = "0.4"
+flate2 = "1.0"
+zip = "2.0"
+crc32fast = "1.3"
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "1.0"
+
+[build-dependencies]
+napi-build = "2"

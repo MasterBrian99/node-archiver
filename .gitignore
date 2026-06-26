@@ -6,3 +6,7 @@ coverage/
 
 *.tsbuildinfo
 *.log
+
+target/
+*.node
+packages/rs/npm/*
