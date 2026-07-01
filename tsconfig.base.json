@@ -24,6 +24,7 @@
     "paths": {
       "@abcd/archiver-core": ["packages/core/src/index.ts"],
       "@abcd/archiver-core/conformance": ["packages/core/src/conformance/index.ts"],
+      "@abcd/archiver-nestjs": ["packages/nestjs/src/index.ts"],
       "@abcd/archiver-node": ["packages/node/src/index.ts"],
       "@abcd/archiver-rs": ["packages/rs/src/index.ts"]
     }
