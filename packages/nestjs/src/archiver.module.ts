@@ -1,5 +1,11 @@
-import { DynamicModule, Module } from '@nestjs/common';
-import { ARCHIVER_BACKEND, ARCHIVER_MODULE_OPTIONS, type ArchiverModuleOptions } from './provider.js';
+import { DynamicModule, Module, type Provider } from '@nestjs/common';
+import {
+  ARCHIVER_BACKEND,
+  ARCHIVER_MODULE_OPTIONS,
+  type ArchiverModuleAsyncOptions,
+  type ArchiverModuleOptions,
+  type ArchiverOptionsFactory
+} from './provider.js';
 
 @Module({})
 export class ArchiverModule {
@@ -21,6 +27,46 @@ export class ArchiverModule {
       ]
     };
   }
+
+  static forRootAsync(options: ArchiverModuleAsyncOptions): DynamicModule {
+    const optionsProvider = createAsyncOptionsProvider(options);
+    const backendProvider: Provider = {
+      inject: [ARCHIVER_MODULE_OPTIONS],
+      provide: ARCHIVER_BACKEND,
+      useFactory: (moduleOptions: ArchiverModuleOptions) => resolveBackend(moduleOptions)
+    };
+
+    return {
+      exports: [ARCHIVER_BACKEND],
+      imports: [...(options.imports ?? [])],
+      module: ArchiverModule,
+      providers: [
+        optionsProvider,
+        backendProvider,
+        ...(options.extraProviders ?? [])
+      ]
+    };
+  }
+}
+
+function createAsyncOptionsProvider(options: ArchiverModuleAsyncOptions): Provider {
+  if (options.useFactory !== undefined) {
+    return {
+      inject: [...(options.inject ?? [])],
+      provide: ARCHIVER_MODULE_OPTIONS,
+      useFactory: options.useFactory
+    };
+  }
+
+  if (options.useExisting !== undefined) {
+    return {
+      inject: [options.useExisting],
+      provide: ARCHIVER_MODULE_OPTIONS,
+      useFactory: (factory: ArchiverOptionsFactory) => factory.createArchiverOptions()
+    };
+  }
+
+  throw new Error('ArchiverModule.forRootAsync() requires either useFactory or useExisting.');
 }
 
 function resolveBackend(options: ArchiverModuleOptions): ArchiverModuleOptions['backend'] {
