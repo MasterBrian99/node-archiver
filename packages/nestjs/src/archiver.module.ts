@@ -47,6 +47,10 @@ export class ArchiverModule {
       ]
     };
   }
+
+  static register(options: ArchiverModuleOptions): DynamicModule {
+    return ArchiverModule.forRoot(options);
+  }
 }
 
 function createAsyncOptionsProvider(options: ArchiverModuleAsyncOptions): Provider {
