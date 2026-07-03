@@ -1,4 +1,5 @@
 import { DynamicModule, Module, type Provider } from '@nestjs/common';
+import { ArchiverService } from './archiver.service.js';
 import {
   ARCHIVER_BACKEND,
   ARCHIVER_MODULE_OPTIONS,
@@ -13,7 +14,7 @@ export class ArchiverModule {
     const backend = resolveBackend(options);
 
     return {
-      exports: [ARCHIVER_BACKEND],
+      exports: [ARCHIVER_BACKEND, ArchiverService],
       module: ArchiverModule,
       providers: [
         {
@@ -23,7 +24,8 @@ export class ArchiverModule {
         {
           provide: ARCHIVER_BACKEND,
           useValue: backend
-        }
+        },
+        ArchiverService
       ]
     };
   }
@@ -37,13 +39,14 @@ export class ArchiverModule {
     };
 
     return {
-      exports: [ARCHIVER_BACKEND],
+      exports: [ARCHIVER_BACKEND, ArchiverService],
       imports: [...(options.imports ?? [])],
       module: ArchiverModule,
       providers: [
         optionsProvider,
         backendProvider,
-        ...(options.extraProviders ?? [])
+        ...(options.extraProviders ?? []),
+        ArchiverService
       ]
     };
   }
