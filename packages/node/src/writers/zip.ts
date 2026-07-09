@@ -16,6 +16,7 @@ const VERSION_NEEDED = 20;
 const VERSION_MADE_BY_UNIX = 0x031e;
 const DOS_EPOCH_DATE = 0x0021;
 const DOS_EPOCH_TIME = 0;
+const UNIX_REGULAR_FILE_TYPE = 0o100000;
 const ZIP_MAX_UINT32 = 0xffffffff;
 const ZIP_MAX_UINT16 = 0xffff;
 
@@ -162,7 +163,7 @@ function createCentralDirectoryHeader(record: ZipCentralDirectoryRecord): Buffer
   header.writeUInt16LE(0, 32);
   header.writeUInt16LE(0, 34);
   header.writeUInt16LE(0, 36);
-  header.writeUInt32LE(((record.mode & 0o777) << 16) >>> 0, 38);
+  header.writeUInt32LE(((UNIX_REGULAR_FILE_TYPE | (record.mode & 0o777)) << 16) >>> 0, 38);
   header.writeUInt32LE(record.localHeaderOffset, 42);
   record.name.copy(header, 46);
 
