@@ -197,12 +197,12 @@ function toDosDateTime(date: Date, deterministic: boolean): { readonly dosDate: 
     };
   }
 
-  const year = Math.max(1980, Math.min(2107, date.getUTCFullYear()));
-  const month = date.getUTCMonth() + 1;
-  const day = date.getUTCDate();
-  const hours = date.getUTCHours();
-  const minutes = date.getUTCMinutes();
-  const seconds = Math.floor(date.getUTCSeconds() / 2);
+  const year = Math.max(1980, Math.min(2107, date.getFullYear()));
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const hours = date.getHours();
+  const minutes = date.getMinutes();
+  const seconds = Math.floor(date.getSeconds() / 2);
 
   return {
     dosDate: ((year - 1980) << 9) | (month << 5) | day,
