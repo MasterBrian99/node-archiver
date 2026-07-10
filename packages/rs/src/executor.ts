@@ -22,6 +22,16 @@ interface NativeArchiveEntry {
   size: number | undefined;
   mode: number | undefined;
   modifiedAt: number | undefined;
+  modifiedAtLocal: NativeLocalDateTime | undefined;
+}
+
+interface NativeLocalDateTime {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
 }
 
 interface NativeChecksumSpec {
@@ -111,7 +121,8 @@ function planToNative(plan: ArchivePlan): NativeArchivePlan {
       archivePath: entry.archivePath,
       size,
       mode: entry.mode,
-      modifiedAt: entry.modifiedAt !== undefined ? entry.modifiedAt.getTime() : undefined
+      modifiedAt: entry.modifiedAt !== undefined ? entry.modifiedAt.getTime() : undefined,
+      modifiedAtLocal: entry.modifiedAt !== undefined ? toLocalDateTime(entry.modifiedAt) : undefined
     };
   });
 
@@ -128,6 +139,17 @@ function planToNative(plan: ArchivePlan): NativeArchivePlan {
         }
       : undefined,
     checksum: plan.checksum ? { algorithm: plan.checksum } : undefined
+  };
+}
+
+function toLocalDateTime(date: Date): NativeLocalDateTime {
+  return {
+    day: date.getDate(),
+    hour: date.getHours(),
+    minute: date.getMinutes(),
+    month: date.getMonth() + 1,
+    second: Math.floor(date.getSeconds() / 2) * 2,
+    year: date.getFullYear()
   };
 }
 

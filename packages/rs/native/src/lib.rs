@@ -13,6 +13,17 @@ pub struct NativeArchiveEntry {
     pub size: Option<i64>,
     pub mode: Option<i32>,
     pub modified_at: Option<i64>,
+    pub modified_at_local: Option<NativeLocalDateTime>,
+}
+
+#[napi(object)]
+pub struct NativeLocalDateTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
 }
 
 #[napi(object)]
@@ -57,6 +68,17 @@ struct WriterArchiveEntry {
     size: Option<i64>,
     mode: Option<i32>,
     modified_at: Option<i64>,
+    modified_at_local: Option<WriterLocalDateTime>,
+}
+
+#[derive(Clone, Copy)]
+struct WriterLocalDateTime {
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
 }
 
 struct WriterArchivePlan {
@@ -80,50 +102,6 @@ struct WriterArchiveResult {
 
 fn map_err<E: std::fmt::Display>(e: E) -> napi::Error {
     napi::Error::new(Status::GenericFailure, e.to_string())
-}
-
-#[napi]
-pub fn native_backend_name() -> &'static str {
-    "rust"
-}
-
-#[napi]
-pub fn execute_archive(plan: NativeArchivePlan, overwrite: bool) -> Result<NativeArchiveResult> {
-    let output_path = plan
-        .output_path
-        .as_ref()
-        .ok_or_else(|| napi::Error::new(Status::GenericFailure, "output path is required"))?;
-    let writer_plan = WriterArchivePlan {
-        checksum: plan.checksum.as_ref().map(|checksum| checksum.algorithm.clone()),
-        deterministic: plan.deterministic,
-        entries: plan.entries.iter().map(native_entry_to_writer_entry).collect(),
-        format: plan.format.clone(),
-        output_path: output_path.clone(),
-    };
-
-    let result = execute_writer_plan(&writer_plan, overwrite).map_err(map_err)?;
-
-    Ok(NativeArchiveResult {
-        checksum: result.checksum,
-        duration_ms: result.duration_ms,
-        entries: result.entries,
-        bytes_read: result.bytes_read,
-        bytes_written: result.bytes_written,
-        format: result.format,
-        manifest_path: None,
-        output_path: result.output_path,
-    })
-}
-
-fn native_entry_to_writer_entry(entry: &NativeArchiveEntry) -> WriterArchiveEntry {
-    WriterArchiveEntry {
-        archive_path: entry.archive_path.clone(),
-        mode: entry.mode,
-        modified_at: entry.modified_at,
-        size: entry.size,
-        source_data: entry.source_data.as_ref().map(|data| data.as_ref().to_vec()),
-        source_path: entry.source_path.clone(),
-    }
 }
 
 fn compute_checksum(path: &str, algorithm: &str) -> WriterResult<Option<String>> {
@@ -166,6 +144,58 @@ fn finish_and_checksum(
     Ok((bytes_written, checksum))
 }
 
+#[napi]
+pub fn native_backend_name() -> &'static str {
+    "rust"
+}
+
+#[napi]
+pub fn execute_archive(plan: NativeArchivePlan, overwrite: bool) -> Result<NativeArchiveResult> {
+    let output_path = plan
+        .output_path
+        .as_ref()
+        .ok_or_else(|| napi::Error::new(Status::GenericFailure, "output path is required"))?;
+    let writer_plan = WriterArchivePlan {
+        checksum: plan.checksum.as_ref().map(|checksum| checksum.algorithm.clone()),
+        deterministic: plan.deterministic,
+        entries: plan.entries.iter().map(native_entry_to_writer_entry).collect(),
+        format: plan.format.clone(),
+        output_path: output_path.clone(),
+    };
+
+    let result = execute_writer_plan(&writer_plan, overwrite).map_err(map_err)?;
+
+    Ok(NativeArchiveResult {
+        checksum: result.checksum,
+        duration_ms: result.duration_ms,
+        entries: result.entries,
+        bytes_read: result.bytes_read,
+        bytes_written: result.bytes_written,
+        format: result.format,
+        manifest_path: None,
+        output_path: result.output_path,
+    })
+}
+
+fn native_entry_to_writer_entry(entry: &NativeArchiveEntry) -> WriterArchiveEntry {
+    WriterArchiveEntry {
+        archive_path: entry.archive_path.clone(),
+        mode: entry.mode,
+        modified_at: entry.modified_at,
+        modified_at_local: entry.modified_at_local.as_ref().map(|modified_at| WriterLocalDateTime {
+            day: modified_at.day,
+            hour: modified_at.hour,
+            minute: modified_at.minute,
+            month: modified_at.month,
+            second: modified_at.second,
+            year: modified_at.year,
+        }),
+        size: entry.size,
+        source_data: entry.source_data.as_ref().map(|data| data.as_ref().to_vec()),
+        source_path: entry.source_path.clone(),
+    }
+}
+
 fn execute_writer_plan(plan: &WriterArchivePlan, overwrite: bool) -> WriterResult<WriterArchiveResult> {
     if !overwrite && std::path::Path::new(&plan.output_path).exists() {
         return Err(format!("output path already exists: {}", plan.output_path));
@@ -177,6 +207,224 @@ fn execute_writer_plan(plan: &WriterArchivePlan, overwrite: bool) -> WriterResul
         "zip" => execute_zip(plan),
         _ => Err(format!("unsupported format: {}", plan.format)),
     }
+}
+
+fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
+    let start = std::time::Instant::now();
+    let mut bytes_read: i64 = 0;
+
+    let file = std::fs::File::create(&plan.output_path)
+        .map_err(|e| format!("failed to create archive: {}", e))?;
+    let mut walker = tar::Builder::new(file);
+
+    for entry in &plan.entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(&entry.archive_path)
+            .map_err(|e| format!("failed to set path: {}", e))?;
+
+        let mode = entry.mode.unwrap_or(0o644) as u32;
+        header.set_mode(mode);
+
+        let mtime = entry
+            .modified_at
+            .unwrap_or(if plan.deterministic { 0 } else { 0 }) as u64;
+        header.set_mtime(mtime);
+
+        let size = entry.size.unwrap_or(0) as u64;
+        header.set_size(size);
+
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_cksum();
+
+        if let Some(data) = &entry.source_data {
+            walker.append(&header, std::io::Cursor::new(data.as_slice()))
+                .map_err(|e| format!("failed to write entry: {}", e))?;
+            bytes_read += data.len() as i64;
+        } else if let Some(path) = &entry.source_path {
+            let mut header_for_file = tar::Header::new_gnu();
+            header_for_file.set_path(&entry.archive_path)
+                .map_err(|e| format!("failed to set path: {}", e))?;
+            header_for_file.set_mode(mode);
+            header_for_file.set_mtime(mtime);
+            header_for_file.set_size(size);
+            header_for_file.set_entry_type(tar::EntryType::Regular);
+            header_for_file.set_cksum();
+
+            let mut f = std::fs::File::open(path)
+                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
+            walker.append(&header_for_file, &mut f)
+                .map_err(|e| format!("failed to write file entry: {}", e))?;
+            bytes_read += size as i64;
+        } else {
+            walker.append(&header, &[] as &[u8])
+                .map_err(|e| format!("failed to write empty entry: {}", e))?;
+        }
+    }
+
+    walker.finish()
+        .map_err(|e| format!("failed to finish archive: {}", e))?;
+
+    let duration_ms = start.elapsed().as_millis() as i64;
+
+    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
+
+    Ok(WriterArchiveResult {
+        format: plan.format.clone(),
+        output_path: plan.output_path.clone(),
+        entries: plan.entries.len() as i32,
+        bytes_read,
+        bytes_written,
+        duration_ms,
+        checksum,
+    })
+}
+
+fn execute_tar_gzip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
+    let start = std::time::Instant::now();
+    let file = std::fs::File::create(&plan.output_path)
+        .map_err(|e| format!("failed to create archive: {}", e))?;
+    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut walker = tar::Builder::new(encoder);
+
+    let mut bytes_read: i64 = 0;
+
+    for entry in &plan.entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(&entry.archive_path)
+            .map_err(|e| format!("failed to set path: {}", e))?;
+
+        let mode = entry.mode.unwrap_or(0o644) as u32;
+        header.set_mode(mode);
+
+        let mtime = entry
+            .modified_at
+            .unwrap_or(if plan.deterministic { 0 } else { 0 }) as u64;
+        header.set_mtime(mtime);
+
+        let size = entry.size.unwrap_or(0) as u64;
+        header.set_size(size);
+
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_cksum();
+
+        if let Some(data) = &entry.source_data {
+            walker.append(&header, std::io::Cursor::new(data.as_slice()))
+                .map_err(|e| format!("failed to write entry: {}", e))?;
+            bytes_read += data.len() as i64;
+        } else if let Some(path) = &entry.source_path {
+            let mut header_for_file = tar::Header::new_gnu();
+            header_for_file.set_path(&entry.archive_path)
+                .map_err(|e| format!("failed to set path: {}", e))?;
+            header_for_file.set_mode(mode);
+            header_for_file.set_mtime(mtime);
+            header_for_file.set_size(size);
+            header_for_file.set_entry_type(tar::EntryType::Regular);
+            header_for_file.set_cksum();
+
+            let mut f = std::fs::File::open(path)
+                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
+            walker.append(&header_for_file, &mut f)
+                .map_err(|e| format!("failed to write file entry: {}", e))?;
+            bytes_read += size as i64;
+        }
+    }
+
+    let _encoder = walker.into_inner()
+        .map_err(|e| format!("failed to finish tar builder: {}", e))?
+        .finish()
+        .map_err(|e| format!("failed to finish gzip encoder: {}", e))?;
+
+    let duration_ms = start.elapsed().as_millis() as i64;
+
+    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
+
+    Ok(WriterArchiveResult {
+        format: plan.format.clone(),
+        output_path: plan.output_path.clone(),
+        entries: plan.entries.len() as i32,
+        bytes_read,
+        bytes_written,
+        duration_ms,
+        checksum,
+    })
+}
+
+fn execute_zip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
+    let start = std::time::Instant::now();
+    let file = std::fs::File::create(&plan.output_path)
+        .map_err(|e| format!("failed to create archive: {}", e))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let base_options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut bytes_read: i64 = 0;
+
+    for entry in &plan.entries {
+        let mut options = base_options;
+        if let Some(time) = zip_modified_time(plan, entry)? {
+            options = options.last_modified_time(time);
+        }
+        if let Some(mode) = entry.mode {
+            options = options.unix_permissions(mode as u32);
+        }
+
+        zip.start_file(&entry.archive_path, options)
+            .map_err(|e| format!("failed to start file: {}", e))?;
+
+        if let Some(data) = &entry.source_data {
+            zip.write(data)
+                .map_err(|e| format!("failed to write entry: {}", e))?;
+            bytes_read += data.len() as i64;
+        } else if let Some(path) = &entry.source_path {
+            let mut f = std::fs::File::open(path)
+                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
+            std::io::copy(&mut f, &mut zip)
+                .map_err(|e| format!("failed to write file entry: {}", e))?;
+            bytes_read += entry.size.unwrap_or(0);
+        }
+    }
+
+    zip.finish()
+        .map_err(|e| format!("failed to finish archive: {}", e))?;
+
+    let duration_ms = start.elapsed().as_millis() as i64;
+
+    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
+
+    Ok(WriterArchiveResult {
+        format: plan.format.clone(),
+        output_path: plan.output_path.clone(),
+        entries: plan.entries.len() as i32,
+        bytes_read,
+        bytes_written,
+        duration_ms,
+        checksum,
+    })
+}
+
+fn zip_modified_time(
+    plan: &WriterArchivePlan,
+    entry: &WriterArchiveEntry
+) -> WriterResult<Option<zip::DateTime>> {
+    if plan.deterministic {
+        return zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
+            .map(Some)
+            .map_err(|e| format!("failed to create deterministic zip timestamp: {}", e));
+    }
+
+    let Some(modified_at) = entry.modified_at_local else {
+        return Ok(None);
+    };
+
+    zip::DateTime::from_date_and_time(
+        modified_at.year.clamp(1980, 2107),
+        modified_at.month,
+        modified_at.day,
+        modified_at.hour,
+        modified_at.minute,
+        modified_at.second
+    )
+    .map(Some)
+    .map_err(|e| format!("failed to create zip timestamp: {}", e))
 }
 
 #[cfg(all(test, feature = "test-noop"))]
@@ -347,6 +595,14 @@ mod tests {
             archive_path: path.to_string(),
             mode: Some(0o600),
             modified_at: Some(0),
+            modified_at_local: Some(WriterLocalDateTime {
+                day: 1,
+                hour: 0,
+                minute: 0,
+                month: 1,
+                second: 0,
+                year: 1980,
+            }),
             size: Some(data.len() as i64),
             source_data: Some(data.to_vec()),
             source_path: None,
@@ -358,6 +614,14 @@ mod tests {
             archive_path: path.to_string(),
             mode: Some(0o644),
             modified_at: Some(0),
+            modified_at_local: Some(WriterLocalDateTime {
+                day: 1,
+                hour: 0,
+                minute: 0,
+                month: 1,
+                second: 0,
+                year: 1980,
+            }),
             size: Some(size),
             source_data: None,
             source_path: Some(source_path.to_string()),
@@ -437,188 +701,4 @@ mod tests {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
-}
-
-fn execute_tar(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
-    let start = std::time::Instant::now();
-    let mut bytes_read: i64 = 0;
-
-    let file = std::fs::File::create(&plan.output_path)
-        .map_err(|e| format!("failed to create archive: {}", e))?;
-    let mut walker = tar::Builder::new(file);
-
-    for entry in &plan.entries {
-        let mut header = tar::Header::new_gnu();
-        header.set_path(&entry.archive_path)
-            .map_err(|e| format!("failed to set path: {}", e))?;
-
-        let mode = entry.mode.unwrap_or(0o644) as u32;
-        header.set_mode(mode);
-
-        let mtime = entry
-            .modified_at
-            .unwrap_or(if plan.deterministic { 0 } else { 0 }) as u64;
-        header.set_mtime(mtime);
-
-        let size = entry.size.unwrap_or(0) as u64;
-        header.set_size(size);
-
-        header.set_entry_type(tar::EntryType::Regular);
-        header.set_cksum();
-
-        if let Some(data) = &entry.source_data {
-            walker.append(&header, std::io::Cursor::new(data.as_slice()))
-                .map_err(|e| format!("failed to write entry: {}", e))?;
-            bytes_read += data.len() as i64;
-        } else if let Some(path) = &entry.source_path {
-            let mut header_for_file = tar::Header::new_gnu();
-            header_for_file.set_path(&entry.archive_path)
-                .map_err(|e| format!("failed to set path: {}", e))?;
-            header_for_file.set_mode(mode);
-            header_for_file.set_mtime(mtime);
-            header_for_file.set_size(size);
-            header_for_file.set_entry_type(tar::EntryType::Regular);
-            header_for_file.set_cksum();
-
-            let mut f = std::fs::File::open(path)
-                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
-            walker.append(&header_for_file, &mut f)
-                .map_err(|e| format!("failed to write file entry: {}", e))?;
-            bytes_read += size as i64;
-        } else {
-            walker.append(&header, &[] as &[u8])
-                .map_err(|e| format!("failed to write empty entry: {}", e))?;
-        }
-    }
-
-    walker.finish()
-        .map_err(|e| format!("failed to finish archive: {}", e))?;
-
-    let duration_ms = start.elapsed().as_millis() as i64;
-
-    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
-
-    Ok(WriterArchiveResult {
-        format: plan.format.clone(),
-        output_path: plan.output_path.clone(),
-        entries: plan.entries.len() as i32,
-        bytes_read,
-        bytes_written,
-        duration_ms,
-        checksum,
-    })
-}
-
-fn execute_zip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
-    let start = std::time::Instant::now();
-    let file = std::fs::File::create(&plan.output_path)
-        .map_err(|e| format!("failed to create archive: {}", e))?;
-    let mut zip = zip::ZipWriter::new(file);
-    let base_options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut bytes_read: i64 = 0;
-
-    for entry in &plan.entries {
-        zip.start_file(&entry.archive_path, base_options)
-            .map_err(|e| format!("failed to start file: {}", e))?;
-
-        if let Some(data) = &entry.source_data {
-            zip.write(data)
-                .map_err(|e| format!("failed to write entry: {}", e))?;
-            bytes_read += data.len() as i64;
-        } else if let Some(path) = &entry.source_path {
-            let mut f = std::fs::File::open(path)
-                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
-            std::io::copy(&mut f, &mut zip)
-                .map_err(|e| format!("failed to write file entry: {}", e))?;
-            bytes_read += entry.size.unwrap_or(0);
-        }
-    }
-
-    zip.finish()
-        .map_err(|e| format!("failed to finish archive: {}", e))?;
-
-    let duration_ms = start.elapsed().as_millis() as i64;
-
-    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
-
-    Ok(WriterArchiveResult {
-        format: plan.format.clone(),
-        output_path: plan.output_path.clone(),
-        entries: plan.entries.len() as i32,
-        bytes_read,
-        bytes_written,
-        duration_ms,
-        checksum,
-    })
-}
-
-fn execute_tar_gzip(plan: &WriterArchivePlan) -> WriterResult<WriterArchiveResult> {
-    let start = std::time::Instant::now();
-    let file = std::fs::File::create(&plan.output_path)
-        .map_err(|e| format!("failed to create archive: {}", e))?;
-    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-    let mut walker = tar::Builder::new(encoder);
-
-    let mut bytes_read: i64 = 0;
-
-    for entry in &plan.entries {
-        let mut header = tar::Header::new_gnu();
-        header.set_path(&entry.archive_path)
-            .map_err(|e| format!("failed to set path: {}", e))?;
-
-        let mode = entry.mode.unwrap_or(0o644) as u32;
-        header.set_mode(mode);
-
-        let mtime = entry
-            .modified_at
-            .unwrap_or(if plan.deterministic { 0 } else { 0 }) as u64;
-        header.set_mtime(mtime);
-
-        let size = entry.size.unwrap_or(0) as u64;
-        header.set_size(size);
-
-        header.set_entry_type(tar::EntryType::Regular);
-        header.set_cksum();
-
-        if let Some(data) = &entry.source_data {
-            walker.append(&header, std::io::Cursor::new(data.as_slice()))
-                .map_err(|e| format!("failed to write entry: {}", e))?;
-            bytes_read += data.len() as i64;
-        } else if let Some(path) = &entry.source_path {
-            let mut header_for_file = tar::Header::new_gnu();
-            header_for_file.set_path(&entry.archive_path)
-                .map_err(|e| format!("failed to set path: {}", e))?;
-            header_for_file.set_mode(mode);
-            header_for_file.set_mtime(mtime);
-            header_for_file.set_size(size);
-            header_for_file.set_entry_type(tar::EntryType::Regular);
-            header_for_file.set_cksum();
-
-            let mut f = std::fs::File::open(path)
-                .map_err(|e| format!("failed to open source file: {}: {}", path, e))?;
-            walker.append(&header_for_file, &mut f)
-                .map_err(|e| format!("failed to write file entry: {}", e))?;
-            bytes_read += size as i64;
-        }
-    }
-
-    let _encoder = walker.into_inner()
-        .map_err(|e| format!("failed to finish tar builder: {}", e))?
-        .finish()
-        .map_err(|e| format!("failed to finish gzip encoder: {}", e))?;
-
-    let duration_ms = start.elapsed().as_millis() as i64;
-
-    let (bytes_written, checksum) = finish_and_checksum(&plan.output_path, &plan.checksum)?;
-
-    Ok(WriterArchiveResult {
-        format: plan.format.clone(),
-        output_path: plan.output_path.clone(),
-        entries: plan.entries.len() as i32,
-        bytes_read,
-        bytes_written,
-        duration_ms,
-        checksum,
-    })
 }
