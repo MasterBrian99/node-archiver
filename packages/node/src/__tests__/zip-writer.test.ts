@@ -32,7 +32,7 @@ describe('Node ZIP writer', () => {
       {
         content: 'hello',
         method: 8,
-        mode: 0o644,
+        mode: 0o100644,
         name: 'content.txt',
         size: 5
       }
@@ -60,7 +60,7 @@ describe('Node ZIP writer', () => {
       {
         content: 'streamed',
         method: 0,
-        mode: 0o644,
+        mode: 0o100644,
         name: 'stream.txt',
         size: 8
       }
@@ -80,7 +80,7 @@ describe('Node ZIP writer', () => {
       {
         content: 'from disk',
         method: 8,
-        mode: 0o600,
+        mode: 0o100600,
         name: 'nested/source.txt',
         size: 9
       }
@@ -100,25 +100,23 @@ describe('Node ZIP writer', () => {
     expect(centralDirectory.dosTime).toBe(0);
   });
 
-  it('encodes UTC DOS timestamps for zip entries', async () => {
-    const archiveDate = new Date(Date.UTC(2026, 4, 15, 3, 10, 20));
-    const tempDirectory = await createTempDirectory();
-    const outputPath = join(tempDirectory, 'timestamps.zip');
-
-    await createArchiver()
+  it('stores regular-file UNIX mode bits and local DOS timestamps', async () => {
+    const archiveDate = new Date('2026-01-02T03:04:06.000Z');
+    const stream = await createArchiver()
       .format('zip', { compression: 'store' })
-      .addText('timestamps', { modifiedAt: archiveDate, name: 'timestamps.txt' })
-      .output(outputPath);
+      .addText('metadata', { mode: 0o755, modifiedAt: archiveDate, name: 'metadata.txt' })
+      .stream();
+    const archive = await collectStream(stream);
+    const centralDirectory = readFirstCentralDirectoryHeader(archive);
 
-    const centralDirectory = readFirstCentralDirectoryHeader(await readFile(outputPath));
-
+    expect(centralDirectory.mode).toBe(0o100755);
     expect(readDosDateTime(centralDirectory)).toEqual({
-      day: archiveDate.getUTCDate(),
-      hour: archiveDate.getUTCHours(),
-      minute: archiveDate.getUTCMinutes(),
-      month: archiveDate.getUTCMonth() + 1,
-      second: Math.floor(archiveDate.getUTCSeconds() / 2) * 2,
-      year: archiveDate.getUTCFullYear()
+      day: archiveDate.getDate(),
+      hour: archiveDate.getHours(),
+      minute: archiveDate.getMinutes(),
+      month: archiveDate.getMonth() + 1,
+      second: Math.floor(archiveDate.getSeconds() / 2) * 2,
+      year: archiveDate.getFullYear()
     });
   });
 });
