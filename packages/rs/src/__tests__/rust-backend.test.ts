@@ -75,6 +75,50 @@ describe('Rust backend wrapper', () => {
     expect(result.checksum).toBe(createHash('sha512').update(archive).digest('hex'));
   });
 
+  it('normalizes deterministic ZIP timestamps and permissions', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'deterministic.zip');
+
+    await createArchiver()
+      .format('zip')
+      .addText('stable', { mode: 0o600, name: 'stable.txt' })
+      .deterministic()
+      .output(outputPath);
+
+    const header = readFirstCentralDirectoryHeader(await readFile(outputPath));
+
+    expect(header).toMatchObject({
+      dosDate: 0x0021,
+      dosTime: 0,
+      name: 'stable.txt'
+    });
+    expect(header.mode).toBe(0o100600);
+    expect(header.mode & 0o777).toBe(0o600);
+  });
+
+  it('stores regular-file UNIX mode bits and local DOS timestamps in ZIP output', async () => {
+    const tempDirectory = await createTempDirectory();
+    const outputPath = join(tempDirectory, 'metadata.zip');
+    const archiveDate = new Date('2026-01-02T03:04:06.000Z');
+
+    await createArchiver()
+      .format('zip')
+      .addText('metadata', { mode: 0o755, modifiedAt: archiveDate, name: 'metadata.txt' })
+      .output(outputPath);
+
+    const header = readFirstCentralDirectoryHeader(await readFile(outputPath));
+
+    expect(header.mode).toBe(0o100755);
+    expect(readDosDateTime(header)).toEqual({
+      day: archiveDate.getDate(),
+      hour: archiveDate.getHours(),
+      minute: archiveDate.getMinutes(),
+      month: archiveDate.getMonth() + 1,
+      second: Math.floor(archiveDate.getSeconds() / 2) * 2,
+      year: archiveDate.getFullYear()
+    });
+  });
+
   it('returns readable streams for every Rust-backed format', async () => {
     for (const format of ['zip', 'tar', 'tar.gz'] as const) {
       const stream = await createArchiver()
@@ -146,6 +190,16 @@ async function readZipTextEntries(archive: Buffer): Promise<Record<string, strin
   return entries;
 }
 
+function readFirstCentralDirectoryHeader(archive: Buffer): CentralDirectoryHeader {
+  const [first] = readCentralDirectory(archive);
+
+  if (first === undefined) {
+    throw new Error('ZIP archive has no central directory records.');
+  }
+
+  return first;
+}
+
 function readCentralDirectory(archive: Buffer): CentralDirectoryHeader[] {
   const endOffset = findEndOfCentralDirectory(archive);
   const entryCount = archive.readUInt16LE(endOffset + 10);
@@ -185,6 +239,24 @@ function readCentralDirectory(archive: Buffer): CentralDirectoryHeader[] {
   }
 
   return records;
+}
+
+function readDosDateTime(header: CentralDirectoryHeader): {
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+  readonly month: number;
+  readonly second: number;
+  readonly year: number;
+} {
+  return {
+    day: header.dosDate & 0b11111,
+    hour: header.dosTime >>> 11,
+    minute: (header.dosTime >>> 5) & 0b111111,
+    month: (header.dosDate >>> 5) & 0b1111,
+    second: (header.dosTime & 0b11111) * 2,
+    year: 1980 + (header.dosDate >>> 9)
+  };
 }
 
 function findEndOfCentralDirectory(archive: Buffer): number {

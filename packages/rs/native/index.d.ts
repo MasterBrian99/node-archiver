@@ -10,6 +10,7 @@ export interface NativeArchiveEntry {
   size?: number
   mode?: number
   modifiedAt?: number
+  modifiedAtLocal?: NativeLocalDateTime
 }
 
 export interface NativeArchivePlan {
@@ -36,6 +37,15 @@ export declare function nativeBackendName(): string
 
 export interface NativeChecksumSpec {
   algorithm: string
+}
+
+export interface NativeLocalDateTime {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
 }
 
 export interface NativeManifestSpec {
