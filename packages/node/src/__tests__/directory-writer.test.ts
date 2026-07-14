@@ -40,6 +40,7 @@ describe('Node directory expansion', () => {
       new Date(0).toISOString(),
       new Date(0).toISOString()
     ]);
+    expect(plan.totalBytes).toBe(11);
   });
 
   it('writes expanded directories to TAR output', async () => {

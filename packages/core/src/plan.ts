@@ -49,7 +49,9 @@ export function createArchivePlan(
     format: spec.format,
     manifest,
     outputPath,
-    templateContext
+    templateContext,
+    totalBytes: sumKnownBytes(sortedEntries),
+    warnings: []
   };
 }
 
@@ -295,6 +297,20 @@ function globToRegExp(pattern: string): RegExp {
 
 function escapeRegExp(char: string): string {
   return /[\\^$+?.()|[\]{}]/.test(char) ? `\\${char}` : char;
+}
+
+function sumKnownBytes(entries: readonly ArchiveEntryPlan[]): number | undefined {
+  let total = 0;
+
+  for (const entry of entries) {
+    if (entry.size === undefined) {
+      return undefined;
+    }
+
+    total += entry.size;
+  }
+
+  return total;
 }
 
 function createManifestEntry(

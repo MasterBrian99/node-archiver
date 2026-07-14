@@ -179,6 +179,8 @@ export interface ArchivePlan {
   readonly compression?: CompressionLevel | undefined;
   readonly outputPath?: string | undefined;
   readonly entries: readonly ArchiveEntryPlan[];
+  readonly totalBytes?: number | undefined;
+  readonly warnings: readonly string[];
   readonly templateContext: TemplateContext;
   readonly deterministic: boolean;
   readonly manifest?: ManifestSpec | undefined;

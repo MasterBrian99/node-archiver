@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
@@ -49,6 +49,78 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
           .addText('two', { name: 'same.txt' })
           .preview()
       ).rejects.toThrow(ArchiveValidationError);
+    });
+
+    it('previews without creating output files and validates missing sources and templates', async () => {
+      const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
+      const sourcePath = join(tempDirectory, 'source.txt');
+      const outputPath = join(tempDirectory, 'preview-only.zip');
+
+      try {
+        await writeFile(sourcePath, 'preview');
+
+        const plan = await factory
+          .createArchiver()
+          .format('zip')
+          .addFile(sourcePath, { name: 'source.txt' })
+          .preview(outputPath);
+
+        expect(plan.outputPath).toBe(outputPath);
+        expect(plan.entries).toMatchObject([
+          {
+            archivePath: 'source.txt',
+            size: 7,
+            sourceKind: 'file',
+            sourcePath
+          }
+        ]);
+        await expect(stat(outputPath)).rejects.toThrow();
+
+        await expect(
+          factory
+            .createArchiver()
+            .format('zip')
+            .addFile(join(tempDirectory, 'missing.txt'), { name: 'missing.txt' })
+            .preview()
+        ).rejects.toThrow();
+
+        await expect(
+          factory
+            .createArchiver()
+            .format('zip')
+            .addText('template', { name: 'template.txt' })
+            .preview('archive-{missing}.zip')
+        ).rejects.toThrow();
+      } finally {
+        await rm(tempDirectory, { force: true, recursive: true });
+      }
+    });
+
+    it('exposes preview warnings and template context for resolved path templates', async () => {
+      const plan = await factory
+        .createArchiver()
+        .format('tar')
+        .addText('template context', { name: 'content.txt' })
+        .manifest({ path: 'meta/{version}/manifest.json' })
+        .preview('release-{version}-{flag}.tar', {
+          variables: {
+            flag: true,
+            version: '2.0.0'
+          }
+        });
+
+      expect(plan.outputPath).toBe('release-2.0.0-true.tar');
+      expect(plan.manifest?.path).toBe('meta/2.0.0/manifest.json');
+      expect(plan.warnings).toEqual([]);
+      expect(plan.templateContext.customVariables).toEqual({
+        flag: true,
+        version: '2.0.0'
+      });
+      expect(plan.templateContext.builtInVariables).toMatchObject({
+        date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        timestamp: expect.any(String),
+        unix: expect.any(Number)
+      });
     });
 
     it('expands directory sources consistently during preview', async () => {
