@@ -172,6 +172,7 @@ export interface ArchiveEntryPlan {
   readonly size?: number | undefined;
   readonly mode?: number | undefined;
   readonly modifiedAt?: Date | undefined;
+  readonly checksum?: string | undefined;
 }
 
 export interface ArchivePlan {

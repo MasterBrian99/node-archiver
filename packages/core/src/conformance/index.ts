@@ -329,7 +329,7 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
                 .createArchiver()
                 .format(format)
                 .addText('hello', { name: 'content.txt' })
-                .manifest()
+                .manifest({ includeFileChecksums: true })
                 .checksum('sha256')
                 .output(outputPath);
 
@@ -347,6 +347,7 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
               const manifest = JSON.parse(readArchiveTextEntry(archive, format, 'manifest.json')) as ArchiveManifest;
               expect(manifest.entries).toEqual([
                 {
+                  checksum: createHash('sha256').update('hello').digest('hex'),
                   path: 'content.txt',
                   size: 5
                 }

@@ -1,5 +1,6 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs';
 import type { Stats } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { basename, join, relative } from 'node:path';
 import type {
   ArchiveEntryPlan,
@@ -35,8 +36,12 @@ export function createArchivePlan(
         path: normalizeArchivePath(resolveTemplate(spec.manifest.path, templateContext))
       }
     : undefined;
-  const manifestEntry = manifest?.enabled === true ? createManifestEntry(spec, entries, manifest.path) : undefined;
-  const plannedEntries = manifestEntry !== undefined ? [...entries, manifestEntry] : entries;
+  const entriesForManifest =
+    manifest?.enabled === true && manifest.includeFileChecksums
+      ? entries.map((entry) => withEntryChecksum(entry))
+      : entries;
+  const manifestEntry = manifest?.enabled === true ? createManifestEntry(spec, entriesForManifest, manifest.path) : undefined;
+  const plannedEntries = manifestEntry !== undefined ? [...entriesForManifest, manifestEntry] : entriesForManifest;
   const sortedEntries = spec.deterministic ? sortArchiveEntries(plannedEntries) : plannedEntries;
 
   assertNoDuplicateArchivePaths(sortedEntries);
@@ -325,6 +330,7 @@ function createManifestEntry(
       format: spec.format
     },
     entries: entries.map((entry) => ({
+      ...(entry.checksum === undefined ? {} : { checksum: entry.checksum }),
       ...(entry.mode === undefined ? {} : { mode: entry.mode }),
       ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt.toISOString() }),
       path: entry.archivePath,
@@ -340,4 +346,44 @@ function createManifestEntry(
     sourceData,
     sourceKind: 'text'
   };
+}
+
+function withEntryChecksum(entry: ArchiveEntryPlan): ArchiveEntryPlan {
+  return {
+    ...entry,
+    checksum: checksumEntryData(entry)
+  };
+}
+
+function checksumEntryData(entry: ArchiveEntryPlan): string {
+  const hash = createHash('sha256');
+
+  if (entry.sourceData !== undefined) {
+    hash.update(entry.sourceData);
+    return hash.digest('hex');
+  }
+
+  if (entry.sourcePath === undefined) {
+    hash.update(Buffer.alloc(0));
+    return hash.digest('hex');
+  }
+
+  const file = openSync(entry.sourcePath, 'r');
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+
+  try {
+    for (;;) {
+      const bytesRead = readSync(file, buffer, 0, buffer.byteLength, null);
+
+      if (bytesRead === 0) {
+        break;
+      }
+
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(file);
+  }
+
+  return hash.digest('hex');
 }
