@@ -18,7 +18,7 @@ describe('Rust backend wrapper', () => {
   it('reports the Rust backend capabilities', () => {
     expect(rustBackendCapabilities).toMatchObject({
       backend: 'rust',
-      supportsCancellation: true,
+      supportsCancellation: false,
       supportsChecksum: ['sha256', 'sha512'],
       supportsDeterministic: true,
       supportsManifest: true,

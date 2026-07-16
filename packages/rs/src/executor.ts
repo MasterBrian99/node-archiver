@@ -156,7 +156,7 @@ function toLocalDateTime(date: Date): NativeLocalDateTime {
 export const rustBackendCapabilities: BackendCapabilities = {
   backend: 'rust',
   formats: ['zip', 'tar', 'tar.gz'],
-  supportsCancellation: true,
+  supportsCancellation: false,
   supportsChecksum: ['sha256', 'sha512'],
   supportsDeterministic: true,
   supportsManifest: true,
