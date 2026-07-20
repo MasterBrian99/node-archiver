@@ -280,6 +280,38 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
             }
           });
 
+          if (factory.supportsCancellation === true) {
+            it(`honors cancellation during multi-entry ${format} directory output`, async () => {
+              const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
+              const sourceDirectory = join(tempDirectory, 'input');
+              const outputPath = join(tempDirectory, `cancel-directory.${format}`);
+              const controller = new AbortController();
+
+              try {
+                await mkdir(sourceDirectory, { recursive: true });
+                await writeFile(join(sourceDirectory, 'a.txt'), Buffer.alloc(65_536, 1));
+                await writeFile(join(sourceDirectory, 'b.txt'), Buffer.alloc(65_536, 2));
+
+                await expect(
+                  factory
+                    .createArchiver()
+                    .format(format)
+                    .addDirectory(sourceDirectory)
+                    .output(outputPath, {
+                      signal: controller.signal,
+                      onProgress: (event) => {
+                        if (event.phase === 'writing' && event.entriesProcessed > 0 && !controller.signal.aborted) {
+                          controller.abort(new Error('stop directory archive'));
+                        }
+                      }
+                    })
+                ).rejects.toThrow(/stop directory archive|aborted/i);
+              } finally {
+                await rm(tempDirectory, { force: true, recursive: true });
+              }
+            });
+          }
+
           it(`emits ordered progress counters for ${format} filesystem output`, async () => {
             const tempDirectory = await mkdtemp(join(tmpdir(), 'archiver-conformance-'));
             const outputPath = join(tempDirectory, `progress.${format}`);
