@@ -420,13 +420,13 @@ export function defineArchiveApiConformance(factory: ConformanceBackendFactory):
                   {
                     mode: 0o644,
                     modifiedAt: new Date(0).toISOString(),
-                    path: 'b.txt',
+                    path: 'a.txt',
                     size: 1
                   },
                   {
                     mode: 0o644,
                     modifiedAt: new Date(0).toISOString(),
-                    path: 'a.txt',
+                    path: 'b.txt',
                     size: 1
                   }
                 ]

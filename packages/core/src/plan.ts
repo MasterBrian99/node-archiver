@@ -40,9 +40,17 @@ export function createArchivePlan(
     manifest?.enabled === true && manifest.includeFileChecksums
       ? entries.map((entry) => withEntryChecksum(entry))
       : entries;
-  const manifestEntry = manifest?.enabled === true ? createManifestEntry(spec, entriesForManifest, manifest.path) : undefined;
-  const plannedEntries = manifestEntry !== undefined ? [...entriesForManifest, manifestEntry] : entriesForManifest;
-  const sortedEntries = spec.deterministic ? sortArchiveEntries(plannedEntries) : plannedEntries;
+  const manifestEntries = spec.deterministic
+    ? sortArchiveEntries(entriesForManifest)
+    : entriesForManifest;
+  const manifestEntry = manifest?.enabled === true ? createManifestEntry(spec, manifestEntries, manifest.path) : undefined;
+  const plannedEntries =
+    manifestEntry !== undefined
+      ? [...manifestEntries, manifestEntry]
+      : manifestEntries;
+  const sortedEntries = spec.deterministic
+    ? sortArchiveEntries(plannedEntries)
+    : plannedEntries;
 
   assertNoDuplicateArchivePaths(sortedEntries);
 
