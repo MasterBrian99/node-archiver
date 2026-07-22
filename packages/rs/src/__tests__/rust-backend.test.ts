@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync, inflateRaw } from 'node:zlib';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createArchiver, rustBackendCapabilities } from '../index.js';
@@ -132,6 +133,33 @@ describe('Rust backend wrapper', () => {
       });
     }
   });
+
+  it('cleans up temporary files after Rust stream output is consumed', async () => {
+    const stream = await createArchiver()
+      .format('tar')
+      .addText('cleanup', { name: 'cleanup.txt' })
+      .stream();
+    const tempDirectory = dirname(String((stream as { readonly path?: string }).path));
+
+    expect(tempDirectory).toContain('archiver-rs-stream-');
+
+    await collectStream(stream);
+    await expectPathRemoved(tempDirectory);
+  });
+
+  it('cleans up temporary files when a Rust stream is aborted after creation', async () => {
+    const controller = new AbortController();
+    const stream = await createArchiver()
+      .format('tar')
+      .addText('abort', { name: 'abort.txt' })
+      .stream({ signal: controller.signal });
+    const tempDirectory = dirname(String((stream as { readonly path?: string }).path));
+
+    controller.abort(new Error('stop stream'));
+
+    await expect(collectStream(stream)).rejects.toThrow();
+    await expectPathRemoved(tempDirectory);
+  });
 });
 
 async function createTempDirectory(): Promise<string> {
@@ -149,6 +177,20 @@ async function collectStream(stream: NodeJS.ReadableStream): Promise<Buffer> {
   }
 
   return Buffer.concat(chunks);
+}
+
+async function expectPathRemoved(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      await stat(path);
+    } catch {
+      return;
+    }
+
+    await setTimeout(10);
+  }
+
+  await expect(stat(path)).rejects.toThrow();
 }
 
 async function readArchiveTextEntries(archive: Buffer, format: 'zip' | 'tar' | 'tar.gz'): Promise<Record<string, string>> {

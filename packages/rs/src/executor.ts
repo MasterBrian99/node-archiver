@@ -189,17 +189,34 @@ async function createArchiveStream(plan: ArchivePlan, options: StreamOptions = {
 
   const native = getNativeExports();
   const nativePlan = planToNative(plan);
+  let tempDir: string | undefined;
 
   if (!nativePlan.outputPath) {
-    const tempDir = await mkdtempCallback(join(tmpdir(), 'archiver-rs-stream-'));
+    tempDir = await mkdtempCallback(join(tmpdir(), 'archiver-rs-stream-'));
     nativePlan.outputPath = join(tempDir, 'archive.tar');
   }
 
-  const nativeResult: any = await native.executeArchive(nativePlan, false);
+  try {
+    const nativeResult: any = await native.executeArchive(nativePlan, false);
 
-  throwIfAborted(options.signal);
+    throwIfAborted(options.signal);
 
-  return createReadStream(nativeResult.outputPath, { signal: options.signal });
+    const stream = createReadStream(nativeResult.outputPath, { signal: options.signal });
+
+    if (tempDir !== undefined) {
+      stream.once('close', () => {
+        void rm(tempDir, { force: true, recursive: true });
+      });
+    }
+
+    return stream;
+  } catch (error) {
+    if (tempDir !== undefined) {
+      await rm(tempDir, { force: true, recursive: true });
+    }
+
+    throw error;
+  }
 }
 
 async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): Promise<ArchiveResult> {
