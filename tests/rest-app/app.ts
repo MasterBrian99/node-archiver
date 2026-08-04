@@ -1,14 +1,16 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type {
   ArchiveBuilder,
   ArchiveFormat,
+  ArchiveProgressEvent,
   BackendCapabilities
 } from '@abcd/archiver-core';
 import { createArchiver as createNodeArchiver, nodeBackendCapabilities } from '@abcd/archiver-node';
 import { createArchiver as createRustArchiver, rustBackendCapabilities } from '@abcd/archiver-rs';
+import { inspectArchive } from './archive-inspection.js';
 
 const FORMATS = ['zip', 'tar', 'tar.gz'] as const satisfies readonly ArchiveFormat[];
 
@@ -112,6 +114,11 @@ async function handleRequest(fixtures: FixturePaths, request: IncomingMessage, r
       return;
     }
 
+    if (route.action === 'filesystem') {
+      await handleFilesystem(fixtures, backend, route.format, url, response);
+      return;
+    }
+
     sendJson(response, 404, { error: 'Not found' });
   } catch (error) {
     sendJson(response, 500, errorPayload(error));
@@ -140,6 +147,54 @@ function parseRoute(pathname: string): ParsedRoute | undefined {
 
 function isArchiveFormat(format: string): format is ArchiveFormat {
   return FORMATS.includes(format as ArchiveFormat);
+}
+
+async function handleFilesystem(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  url: URL,
+  response: ServerResponse
+): Promise<void> {
+  const checksum = url.searchParams.get('checksum') === 'sha512' ? 'sha512' : 'sha256';
+  const includeFileChecksums = url.searchParams.get('entryChecksums') !== 'false';
+  const outputPath = join(fixtures.outputDirectory, `archive-${randomUUID()}.${format}`);
+  const progress: ArchiveProgressEvent[] = [];
+
+  const result = await createScenarioBuilder(backend, fixtures, format)
+    .manifest({ includeFileChecksums, path: 'meta/manifest.json' })
+    .checksum(checksum)
+    .output(outputPath, {
+      onProgress: (event) => progress.push(event)
+    });
+
+  const archive = await readFile(outputPath);
+  const inspection = inspectArchive(archive, format, ['meta/manifest.json']);
+  const manifestText = inspection.textEntries['meta/manifest.json'];
+
+  sendJson(response, 200, {
+    archive: {
+      entryNames: inspection.entryNames,
+      metadata: inspection.entries,
+      sha256: createHash('sha256').update(archive).digest('hex'),
+      sha512: createHash('sha512').update(archive).digest('hex')
+    },
+    manifest: manifestText === undefined ? undefined : JSON.parse(manifestText),
+    outputExists: await exists(outputPath),
+    progress,
+    result
+  });
+}
+
+function createScenarioBuilder(backend: BackendRegistration, fixtures: FixturePaths, format: ArchiveFormat): ArchiveBuilder {
+  return backend
+    .createArchiver()
+    .format(format)
+    .addText('text source', { name: 'text.txt' })
+    .addBuffer(Buffer.from('buffer source'), { name: 'buffer.bin' })
+    .addFile(fixtures.sourceFile, { name: 'file.txt' })
+    .addDirectory(fixtures.sourceDirectory, { name: 'dir', prefix: 'bundle' })
+    .deterministic();
 }
 
 async function exists(path: string): Promise<boolean> {
