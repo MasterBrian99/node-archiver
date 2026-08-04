@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import type {
   ArchiveBuilder,
   ArchiveFormat,
@@ -119,6 +120,11 @@ async function handleRequest(fixtures: FixturePaths, request: IncomingMessage, r
       return;
     }
 
+    if (route.action === 'stream') {
+      await handleStream(fixtures, backend, route.format, response);
+      return;
+    }
+
     sendJson(response, 404, { error: 'Not found' });
   } catch (error) {
     sendJson(response, 500, errorPayload(error));
@@ -195,6 +201,24 @@ function createScenarioBuilder(backend: BackendRegistration, fixtures: FixturePa
     .addFile(fixtures.sourceFile, { name: 'file.txt' })
     .addDirectory(fixtures.sourceDirectory, { name: 'dir', prefix: 'bundle' })
     .deterministic();
+}
+
+async function handleStream(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  response: ServerResponse
+): Promise<void> {
+  const stream = await createScenarioBuilder(backend, fixtures, format).stream();
+
+  response.writeHead(200, {
+    'Cache-Control': 'no-store',
+    'Content-Disposition': `attachment; filename="archive.${format}"`,
+    'Content-Type': 'application/octet-stream',
+    'X-Archive-Format': format
+  });
+
+  await pipeline(stream, response);
 }
 
 async function exists(path: string): Promise<boolean> {
