@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import type {
   ArchiveBuilder,
   ArchiveFormat,
+  ArchivePlan,
   ArchiveProgressEvent,
   BackendCapabilities
 } from '@abcd/archiver-core';
@@ -125,6 +126,11 @@ async function handleRequest(fixtures: FixturePaths, request: IncomingMessage, r
       return;
     }
 
+    if (route.action === 'preview') {
+      await handlePreview(fixtures, backend, route.format, url, response);
+      return;
+    }
+
     sendJson(response, 404, { error: 'Not found' });
   } catch (error) {
     sendJson(response, 500, errorPayload(error));
@@ -219,6 +225,75 @@ async function handleStream(
   });
 
   await pipeline(stream, response);
+}
+
+async function handlePreview(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  url: URL,
+  response: ServerResponse
+): Promise<void> {
+  const outputPath = join(fixtures.outputDirectory, `preview-{version}.${format}`);
+
+  try {
+    const plan = await createPreviewBuilder(fixtures, backend, format, url.searchParams.get('scenario') ?? 'valid')
+      .preview(outputPath, { variables: { version: '1.0.0' } });
+
+    sendJson(response, 200, {
+      outputExists: await exists(plan.outputPath ?? ''),
+      plan: serializePlan(plan)
+    });
+  } catch (error) {
+    sendJson(response, 422, errorPayload(error));
+  }
+}
+
+function createPreviewBuilder(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  scenario: string
+): ArchiveBuilder {
+  const builder = backend.createArchiver().format(format);
+
+  if (scenario === 'duplicate') {
+    return builder.addText('one', { name: 'same.txt' }).addText('two', { name: 'same.txt' });
+  }
+
+  if (scenario === 'missing-source') {
+    return builder.addFile(join(fixtures.fixtureDirectory, 'missing.txt'), { name: 'missing.txt' });
+  }
+
+  if (scenario === 'non-file-source') {
+    return builder.addFile(fixtures.nonFileSource, { name: 'not-a-file' });
+  }
+
+  if (scenario === 'unsafe-path') {
+    return builder.addText('unsafe', { name: '../unsafe.txt' });
+  }
+
+  if (scenario === 'invalid-template') {
+    return builder.addText('template', { name: 'template.txt' }).manifest({ path: 'meta/{missing}/manifest.json' });
+  }
+
+  return builder
+    .addText('preview text', { name: 'text.txt' })
+    .addFile(fixtures.sourceFile, { name: 'file.txt' })
+    .addDirectory(fixtures.sourceDirectory, { name: 'dir', prefix: 'bundle' })
+    .manifest({ path: 'meta/{version}/manifest.json' })
+    .deterministic();
+}
+
+function serializePlan(plan: ArchivePlan): unknown {
+  return {
+    ...plan,
+    entries: plan.entries.map((entry) => ({
+      ...entry,
+      modifiedAt: entry.modifiedAt?.toISOString(),
+      sourceData: entry.sourceData === undefined ? undefined : { byteLength: entry.sourceData.byteLength }
+    }))
+  };
 }
 
 async function exists(path: string): Promise<boolean> {
