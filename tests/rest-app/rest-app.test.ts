@@ -79,6 +79,25 @@ describe('REST app archive integration', () => {
         expect(payload.manifest.entries.every((entry) => /^[a-f0-9]{64}$/.test(entry.checksum ?? ''))).toBe(true);
         expectProgressCounters(payload.progress, payload.result.entries, ['text.txt', 'bundle/dir/root.txt']);
       });
+
+      it(`streams ${format} archives through HTTP using the ${backend} backend`, async () => {
+        const response = await fetch(`${baseUrl}/archives/${backend}/${format}/stream`);
+        const archive = Buffer.from(await response.arrayBuffer());
+        const inspection = inspectArchive(archive, format);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toBe('application/octet-stream');
+        expect(response.headers.get('x-archive-format')).toBe(format);
+        expect(response.headers.get('content-disposition')).toContain(`archive.${format}`);
+        expect(archive.byteLength).toBeGreaterThan(0);
+        expect([...inspection.entryNames].sort()).toEqual([
+          'buffer.bin',
+          'bundle/dir/nested/child.txt',
+          'bundle/dir/root.txt',
+          'file.txt',
+          'text.txt'
+        ]);
+      });
     }
   }
 });
