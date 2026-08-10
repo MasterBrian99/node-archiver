@@ -99,6 +99,39 @@ describe('REST app archive integration', () => {
         ]);
       });
     }
+
+    it(`previews validation and no-write behavior through HTTP using the ${backend} backend`, async () => {
+      const payload = await postJson<PreviewPayload>(`${baseUrl}/archives/${backend}/zip/preview`);
+
+      expect(payload.outputExists).toBe(false);
+      expect(payload.plan.outputPath).toContain('preview-1.0.0.zip');
+      expect(payload.plan.manifest.path).toBe('meta/1.0.0/manifest.json');
+      expect(payload.plan.warnings).toEqual([]);
+      expect(payload.plan.entries.map((entry) => entry.archivePath)).toEqual([
+        'bundle/dir/nested/child.txt',
+        'bundle/dir/root.txt',
+        'file.txt',
+        'meta/1.0.0/manifest.json',
+        'text.txt'
+      ]);
+      expect(payload.plan.templateContext.customVariables).toEqual({ version: '1.0.0' });
+    });
+
+    it(`returns REST validation errors before writing using the ${backend} backend`, async () => {
+      for (const scenario of ['duplicate', 'missing-source', 'non-file-source', 'unsafe-path', 'invalid-template']) {
+        const response = await fetch(`${baseUrl}/archives/${backend}/zip/preview?scenario=${scenario}`, { method: 'POST' });
+        const body = await response.json() as { readonly error: string; readonly name: string };
+
+        expect(response.status, scenario).toBe(422);
+        expect(body.error.length, scenario).toBeGreaterThan(0);
+      }
+
+      const unsupportedResponse = await fetch(`${baseUrl}/archives/${backend}/rar/preview`, { method: 'POST' });
+      const unsupportedBody = await unsupportedResponse.json() as { readonly error: string };
+
+      expect(unsupportedResponse.status).toBe(400);
+      expect(unsupportedBody.error).toContain('Unsupported archive format');
+    });
   }
 });
 
@@ -117,6 +150,17 @@ interface FilesystemPayload {
     readonly format: ArchiveFormat;
     readonly manifestPath?: string | undefined;
     readonly checksum?: string | undefined;
+  };
+}
+
+interface PreviewPayload {
+  readonly outputExists: boolean;
+  readonly plan: {
+    readonly entries: readonly { readonly archivePath: string }[];
+    readonly manifest: { readonly path: string };
+    readonly outputPath: string;
+    readonly templateContext: { readonly customVariables: Record<string, unknown> };
+    readonly warnings: readonly string[];
   };
 }
 
