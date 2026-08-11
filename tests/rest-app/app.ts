@@ -131,6 +131,21 @@ async function handleRequest(fixtures: FixturePaths, request: IncomingMessage, r
       return;
     }
 
+    if (route.action === 'progress') {
+      await handleProgress(fixtures, backend, route.format, response);
+      return;
+    }
+
+    if (route.action === 'cancel') {
+      await handleClientCancellation(fixtures, backend, route.format, url, request, response);
+      return;
+    }
+
+    if (route.action === 'cancel-status') {
+      await handleCancellationStatus(fixtures, url, response);
+      return;
+    }
+
     sendJson(response, 404, { error: 'Not found' });
   } catch (error) {
     sendJson(response, 500, errorPayload(error));
@@ -294,6 +309,96 @@ function serializePlan(plan: ArchivePlan): unknown {
       sourceData: entry.sourceData === undefined ? undefined : { byteLength: entry.sourceData.byteLength }
     }))
   };
+}
+
+async function handleProgress(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  response: ServerResponse
+): Promise<void> {
+  const outputPath = join(fixtures.outputDirectory, `progress-${randomUUID()}.${format}`);
+  const progress: ArchiveProgressEvent[] = [];
+  const result = await backend
+    .createArchiver()
+    .format(format)
+    .addDirectory(fixtures.largeDirectory, { name: 'large' })
+    .output(outputPath, { onProgress: (event) => progress.push(event) });
+
+  sendJson(response, 200, {
+    progress,
+    result
+  });
+}
+
+async function handleClientCancellation(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  url: URL,
+  request: IncomingMessage,
+  response: ServerResponse
+): Promise<void> {
+  if (!backend.capabilities.supportsCancellation) {
+    sendJson(response, 501, {
+      capabilities: backend.capabilities,
+      skipped: true
+    });
+    return;
+  }
+
+  const id = url.searchParams.get('id') ?? randomUUID();
+  const outputPath = join(fixtures.outputDirectory, `cancel-${id}.${format}`);
+  const markerPath = join(fixtures.outputDirectory, `cancel-${id}.started`);
+  const controller = new AbortController();
+
+  await writeFile(markerPath, 'started');
+
+  request.once('close', () => {
+    controller.abort(new Error('HTTP client disconnected'));
+  });
+
+  await delay(75);
+
+  try {
+    await backend
+      .createArchiver()
+      .format(format)
+      .addDirectory(fixtures.largeDirectory, { name: 'large' })
+      .output(outputPath, { signal: controller.signal });
+
+    sendJson(response, 200, {
+      aborted: false,
+      outputExists: await exists(outputPath)
+    });
+  } catch (error) {
+    if (!response.headersSent) {
+      sendJson(response, 499, {
+        aborted: true,
+        error: errorPayload(error),
+        outputExists: await exists(outputPath)
+      });
+    }
+  }
+}
+
+async function handleCancellationStatus(fixtures: FixturePaths, url: URL, response: ServerResponse): Promise<void> {
+  const id = url.searchParams.get('id');
+
+  if (id === null) {
+    sendJson(response, 400, { error: 'Missing id' });
+    return;
+  }
+
+  const matches = await Promise.all(FORMATS.map(async (format) => ({
+    exists: await exists(join(fixtures.outputDirectory, `cancel-${id}.${format}`)),
+    format
+  })));
+
+  sendJson(response, 200, {
+    files: matches,
+    started: await exists(join(fixtures.outputDirectory, `cancel-${id}.started`))
+  });
 }
 
 async function exists(path: string): Promise<boolean> {
