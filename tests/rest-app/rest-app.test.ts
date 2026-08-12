@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { ArchiveFormat, ArchiveManifest, ArchiveProgressEvent } from '@abcd/archiver-core';
+import { createRustBackend } from '@abcd/archiver-rs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inspectArchive } from './archive-inspection.js';
 import { createRestArchiverApp, type RestArchiverApp } from './app.js';
@@ -132,7 +133,50 @@ describe('REST app archive integration', () => {
       expect(unsupportedResponse.status).toBe(400);
       expect(unsupportedBody.error).toContain('Unsupported archive format');
     });
+
+    it(`writes manifests without per-entry checksums through HTTP using the ${backend} backend`, async () => {
+      const payload = await postJson<FilesystemPayload>(
+        `${baseUrl}/archives/${backend}/tar/filesystem?checksum=sha512&entryChecksums=false`
+      );
+
+      expect(payload.result.checksum).toBe(payload.archive.sha512);
+      expect(payload.result.checksum).toMatch(/^[a-f0-9]{128}$/);
+      expect(payload.manifest.entries.every((entry) => entry.checksum === undefined)).toBe(true);
+    });
   }
+
+  it('propagates HTTP client aborts into backend cancellation when supported', async () => {
+    const id = randomUUID();
+    const controller = new AbortController();
+    const request = fetch(`${baseUrl}/archives/node/zip/cancel?id=${id}`, {
+      method: 'POST',
+      signal: controller.signal
+    });
+
+    setTimeout(() => {
+      controller.abort();
+    }, 20);
+
+    await expect(request).rejects.toThrow();
+    await waitForAbortStatus(id);
+
+    const status = await postJson<CancelStatusPayload>(`${baseUrl}/archives/node/zip/cancel-status?id=${id}`);
+
+    expect(status.started).toBe(true);
+    expect(status.files.find((file) => file.format === 'zip')?.exists).toBe(false);
+  });
+
+  it('documents cancellation skips through backend capabilities', async () => {
+    if (createRustBackend().capabilities.supportsCancellation) {
+      return;
+    }
+
+    const response = await fetch(`${baseUrl}/archives/rust/zip/cancel?id=${randomUUID()}`, { method: 'POST' });
+    const body = await response.json() as { readonly skipped: boolean };
+
+    expect(response.status).toBe(501);
+    expect(body.skipped).toBe(true);
+  });
 });
 
 interface FilesystemPayload {
@@ -162,6 +206,11 @@ interface PreviewPayload {
     readonly templateContext: { readonly customVariables: Record<string, unknown> };
     readonly warnings: readonly string[];
   };
+}
+
+interface CancelStatusPayload {
+  readonly files: readonly { readonly exists: boolean; readonly format: ArchiveFormat }[];
+  readonly started: boolean;
 }
 
 async function postJson<T>(url: string): Promise<T> {
@@ -200,5 +249,19 @@ function expectProgressCounters(
 
   for (const entry of expectedCurrentEntries) {
     expect(events.some((event) => event.currentEntry === entry)).toBe(true);
+  }
+}
+
+async function waitForAbortStatus(id: string): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const status = await postJson<CancelStatusPayload>(`${baseUrl}/archives/node/zip/cancel-status?id=${id}`);
+
+    if (status.started && status.files.find((file) => file.format === 'zip')?.exists === false) {
+      return;
+    }
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 25);
+    });
   }
 }
