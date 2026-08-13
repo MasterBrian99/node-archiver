@@ -143,6 +143,15 @@ describe('REST app archive integration', () => {
       expect(payload.result.checksum).toMatch(/^[a-f0-9]{128}$/);
       expect(payload.manifest.entries.every((entry) => entry.checksum === undefined)).toBe(true);
     });
+
+    it(`reports ordered progress for a larger HTTP request using the ${backend} backend`, async () => {
+      const payload = await postJson<ProgressPayload>(`${baseUrl}/archives/${backend}/zip/progress`);
+
+      expect(payload.result.entries).toBe(2);
+      expectProgressCounters(payload.progress, payload.result.entries, ['large/a.bin', 'large/b.bin']);
+      expect(payload.progress.some((event) => event.currentEntry === 'large/a.bin')).toBe(true);
+      expect(payload.progress.some((event) => event.currentEntry === 'large/b.bin')).toBe(true);
+    });
   }
 
   it('propagates HTTP client aborts into backend cancellation when supported', async () => {
@@ -211,6 +220,13 @@ interface PreviewPayload {
 interface CancelStatusPayload {
   readonly files: readonly { readonly exists: boolean; readonly format: ArchiveFormat }[];
   readonly started: boolean;
+}
+
+interface ProgressPayload {
+  readonly progress: readonly ArchiveProgressEvent[];
+  readonly result: {
+    readonly entries: number;
+  };
 }
 
 async function postJson<T>(url: string): Promise<T> {
