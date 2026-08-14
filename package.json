@@ -11,6 +11,7 @@
     "clean": "pnpm -r --sort run clean",
     "lint": "pnpm -r --sort run lint",
     "test": "vitest run",
+    "test:rest": "vitest run tests/rest-app/rest-app.test.ts",
     "typecheck": "pnpm -r --sort run typecheck"
   },
   "pnpm": {
