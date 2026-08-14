@@ -127,6 +127,12 @@ describe('REST app archive integration', () => {
         expect(body.error.length, scenario).toBeGreaterThan(0);
       }
 
+      const overwriteResponse = await fetch(`${baseUrl}/archives/${backend}/zip/filesystem?scenario=no-overwrite`, { method: 'POST' });
+      const overwriteBody = await overwriteResponse.json() as { readonly preservedContent: string };
+
+      expect(overwriteResponse.status).toBe(422);
+      expect(overwriteBody.preservedContent).toBe('existing archive');
+
       const unsupportedResponse = await fetch(`${baseUrl}/archives/${backend}/rar/preview`, { method: 'POST' });
       const unsupportedBody = await unsupportedResponse.json() as { readonly error: string };
 

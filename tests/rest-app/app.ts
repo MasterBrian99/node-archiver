@@ -185,15 +185,34 @@ async function handleFilesystem(
 ): Promise<void> {
   const checksum = url.searchParams.get('checksum') === 'sha512' ? 'sha512' : 'sha256';
   const includeFileChecksums = url.searchParams.get('entryChecksums') !== 'false';
-  const outputPath = join(fixtures.outputDirectory, `archive-${randomUUID()}.${format}`);
+  const scenario = url.searchParams.get('scenario') ?? 'valid';
+  const outputPath = join(fixtures.outputDirectory, scenario === 'no-overwrite' ? `existing.${format}` : `archive-${randomUUID()}.${format}`);
   const progress: ArchiveProgressEvent[] = [];
 
-  const result = await createScenarioBuilder(backend, fixtures, format)
-    .manifest({ includeFileChecksums, path: 'meta/manifest.json' })
-    .checksum(checksum)
-    .output(outputPath, {
-      onProgress: (event) => progress.push(event)
-    });
+  if (scenario === 'no-overwrite') {
+    await writeFile(outputPath, 'existing archive');
+  }
+
+  let result;
+
+  try {
+    result = await createScenarioBuilder(backend, fixtures, format)
+      .manifest({ includeFileChecksums, path: 'meta/manifest.json' })
+      .checksum(checksum)
+      .output(outputPath, {
+        onProgress: (event) => progress.push(event)
+      });
+  } catch (error) {
+    if (scenario === 'no-overwrite') {
+      sendJson(response, 422, {
+        error: errorPayload(error),
+        preservedContent: await readFile(outputPath, 'utf8')
+      });
+      return;
+    }
+
+    throw error;
+  }
 
   const archive = await readFile(outputPath);
   const inspection = inspectArchive(archive, format, ['meta/manifest.json']);
