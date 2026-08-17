@@ -10,3 +10,10 @@ coverage/
 target/
 *.node
 packages/rs/npm/*
+
+tmp/
+temp/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
