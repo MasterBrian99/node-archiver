@@ -19,7 +19,19 @@ echo "==> verifying tarball contents"
 for tarball in "$TMP_DIR"/*.tgz; do
   missing=""
 
-  for expected in package/dist/index.js package/dist/index.d.ts; do
+  case "$(basename "$tarball")" in
+    abcd-archiver-core-*)
+      expected_files="package/dist/index.js package/dist/index.d.ts package/dist/conformance/index.js package/dist/conformance/index.d.ts"
+      ;;
+    abcd-archiver-node-*)
+      expected_files="package/dist/index.js package/dist/index.d.ts package/dist/executor.js package/dist/writers/zip.js"
+      ;;
+    *)
+      expected_files="package/dist/index.js package/dist/index.d.ts"
+      ;;
+  esac
+
+  for expected in $expected_files; do
     if ! tar -tzf "$tarball" | grep "^$expected$" > /dev/null; then
       missing="$missing $expected"
     fi
@@ -32,6 +44,11 @@ for tarball in "$TMP_DIR"/*.tgz; do
 
   if tar -tzf "$tarball" | grep "node_modules" > /dev/null; then
     echo "FAILED: $(basename "$tarball") contains node_modules"
+    exit 1
+  fi
+
+  if tar -tzf "$tarball" | grep -E "^package/(src|tests)/" > /dev/null; then
+    echo "FAILED: $(basename "$tarball") contains source or test files"
     exit 1
   fi
 
