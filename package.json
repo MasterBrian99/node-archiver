@@ -10,6 +10,7 @@
     "build": "pnpm -r --sort run build",
     "clean": "pnpm -r --sort run clean",
     "lint": "pnpm -r --sort run lint",
+    "release:validate": "bash scripts/validate-release.sh && bash scripts/validate-consumer.sh",
     "test": "vitest run",
     "test:rest": "vitest run tests/rest-app/rest-app.test.ts",
     "typecheck": "pnpm -r --sort run typecheck"
