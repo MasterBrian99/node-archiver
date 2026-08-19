@@ -26,6 +26,12 @@ for tarball in "$TMP_DIR"/*.tgz; do
     abcd-archiver-node-*)
       expected_files="package/dist/index.js package/dist/index.d.ts package/dist/executor.js package/dist/writers/zip.js"
       ;;
+    abcd-archiver-rs-*)
+      expected_files="package/dist/index.js package/dist/index.d.ts package/native/index.js package/native/index.d.ts package/native/Cargo.toml"
+      ;;
+    abcd-archiver-nestjs-*)
+      expected_files="package/dist/index.js package/dist/index.d.ts package/dist/archiver.module.js package/dist/archiver.service.js"
+      ;;
     *)
       expected_files="package/dist/index.js package/dist/index.d.ts"
       ;;
