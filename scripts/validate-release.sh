@@ -10,6 +10,9 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 echo "==> building workspace"
 pnpm build
 
+echo "==> removing native build directories before packing"
+rm -rf packages/rs/native/target
+
 echo "==> packing all publishable packages"
 for package in core node rs nestjs; do
   pnpm --filter "@abcd/archiver-$package" pack --pack-destination "$TMP_DIR" > /dev/null
@@ -55,6 +58,11 @@ for tarball in "$TMP_DIR"/*.tgz; do
 
   if tar -tzf "$tarball" | grep -E "^package/(src|tests)/" > /dev/null; then
     echo "FAILED: $(basename "$tarball") contains source or test files"
+    exit 1
+  fi
+
+  if tar -tzf "$tarball" | grep "native/target" > /dev/null; then
+    echo "FAILED: $(basename "$tarball") contains native build directories"
     exit 1
   fi
 
