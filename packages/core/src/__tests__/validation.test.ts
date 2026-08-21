@@ -1,46 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import type { ArchiveEntryPlan } from '../types.js';
-import {
-  ArchiveValidationError,
-  assertNoDuplicateArchivePaths,
-  joinArchivePath,
-  normalizeArchivePath
-} from '../validation.js';
+import { createArchivePlan, normalizeArchivePath } from '../index.js';
+import type { ArchiveSpec } from '../types.js';
+import { ArchiveValidationError } from '../validation.js';
 
-describe('normalizeArchivePath', () => {
+describe('archive path validation', () => {
   it('normalizes separators', () => {
     expect(normalizeArchivePath('folder\\file.txt')).toBe('folder/file.txt');
   });
 
-  it.each([
-    ['', 'empty path'],
-    ['/absolute.txt', 'absolute unix path'],
-    ['C:\\absolute.txt', 'absolute windows path'],
-    ['../secret.txt', 'traversal from root'],
-    ['safe/../secret.txt', 'traversal from segment'],
-    ['./file.txt', 'leading dot segment']
-  ])('rejects unsafe path %s (%s)', (path) => {
-    expect(() => normalizeArchivePath(path)).toThrow(ArchiveValidationError);
-  });
+  it.each(['', '/absolute.txt', 'C:\\absolute.txt', '../secret.txt', 'safe/../secret.txt', './file.txt'])(
+    'rejects unsafe path %s',
+    (path) => {
+      expect(() => normalizeArchivePath(path)).toThrow(ArchiveValidationError);
+    }
+  );
 });
 
-describe('joinArchivePath', () => {
-  it('joins a prefix and a name', () => {
-    expect(joinArchivePath('pkg', 'bundle')).toBe('pkg/bundle');
-  });
-
-  it('returns the name when no prefix is given', () => {
-    expect(joinArchivePath(undefined, 'bundle')).toBe('bundle');
-  });
-});
-
-describe('assertNoDuplicateArchivePaths', () => {
+describe('archive planning', () => {
   it('rejects duplicate archive entry names', () => {
-    const duplicate: ArchiveEntryPlan = {
-      archivePath: 'same.txt',
-      sourceKind: 'text'
+    const spec: ArchiveSpec = {
+      deterministic: false,
+      exclude: [],
+      format: 'zip',
+      include: [],
+      sources: [
+        { archivePath: 'same.txt', encoding: 'utf8', kind: 'text', text: 'one' },
+        { archivePath: 'same.txt', encoding: 'utf8', kind: 'text', text: 'two' }
+      ]
     };
 
-    expect(() => assertNoDuplicateArchivePaths([duplicate, duplicate])).toThrow(ArchiveValidationError);
+    expect(() => createArchivePlan(spec)).toThrow(ArchiveValidationError);
   });
 });

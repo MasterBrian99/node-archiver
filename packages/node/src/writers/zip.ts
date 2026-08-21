@@ -115,7 +115,74 @@ async function* writeZip(
   emitProgress(plan, entries, options, startTime, 'complete');
 }
 
-export function createLocalFileHeader(name: Buffer, method: number, dosDate: number, dosTime: number): Buffer {
+async function* compressEntry(
+  plan: ArchivePlan,
+  entry: MaterializedArchiveEntry,
+  method: number,
+  options: ArchiveWriterOptions,
+  onSourceData: (data: Uint8Array) => void
+): AsyncGenerator<Uint8Array> {
+  if (method === METHOD_STORE) {
+    yield* readEntryChunks(entry, options, onSourceData);
+    return;
+  }
+
+  const source = Readable.from(readEntryChunks(entry, options, onSourceData));
+  const deflater = createDeflateRaw({ level: deflateLevel(plan.compression) });
+
+  const abort = () => {
+    const reason = options.signal?.reason;
+    source.destroy(reason);
+    deflater.destroy(reason);
+  };
+
+  if (options.signal !== undefined) {
+    options.signal.addEventListener('abort', abort, { once: true });
+  }
+
+  try {
+    source.pipe(deflater);
+
+    for await (const chunk of deflater) {
+      throwIfAborted(options.signal);
+      yield toUint8Array(chunk);
+    }
+  } finally {
+    if (options.signal !== undefined) {
+      options.signal.removeEventListener('abort', abort);
+    }
+  }
+}
+
+async function* readEntryChunks(
+  entry: MaterializedArchiveEntry,
+  options: ArchiveWriterOptions,
+  onSourceData: (data: Uint8Array) => void
+): AsyncGenerator<Uint8Array> {
+  if (entry.sourceData !== undefined) {
+    throwIfAborted(options.signal);
+    options.stats.bytesRead += entry.sourceData.byteLength;
+    onSourceData(entry.sourceData);
+    yield entry.sourceData;
+    return;
+  }
+
+  if (entry.sourcePath === undefined) {
+    throw new Error(`Archive file entry is missing a source path: ${entry.archivePath}`);
+  }
+
+  for await (const chunk of createReadStream(entry.sourcePath, { signal: options.signal })) {
+    throwIfAborted(options.signal);
+
+    const data = toUint8Array(chunk);
+
+    options.stats.bytesRead += data.byteLength;
+    onSourceData(data);
+    yield data;
+  }
+}
+
+function createLocalFileHeader(name: Buffer, method: number, dosDate: number, dosTime: number): Buffer {
   const header = Buffer.alloc(30 + name.byteLength);
 
   header.writeUInt32LE(LOCAL_FILE_HEADER_SIGNATURE, 0);
@@ -189,6 +256,25 @@ function compressionMethod(level: CompressionLevel | undefined): number {
   return level === 'store' || level === 0 ? METHOD_STORE : METHOD_DEFLATE;
 }
 
+function deflateLevel(level: CompressionLevel | undefined): number {
+  if (typeof level === 'number') {
+    return Math.max(zlibConstants.Z_NO_COMPRESSION, Math.min(zlibConstants.Z_BEST_COMPRESSION, Math.trunc(level)));
+  }
+
+  switch (level) {
+    case 'fastest':
+      return zlibConstants.Z_BEST_SPEED;
+    case 'fast':
+      return 3;
+    case 'best':
+      return zlibConstants.Z_BEST_COMPRESSION;
+    case 'balanced':
+    case 'store':
+    case undefined:
+      return zlibConstants.Z_DEFAULT_COMPRESSION;
+  }
+}
+
 function toDosDateTime(date: Date, deterministic: boolean): { readonly dosDate: number; readonly dosTime: number } {
   if (deterministic) {
     return {
@@ -210,99 +296,9 @@ function toDosDateTime(date: Date, deterministic: boolean): { readonly dosDate: 
   };
 }
 
-function deflateLevel(level: CompressionLevel | undefined): number {
-  if (typeof level === 'number') {
-    return Math.max(zlibConstants.Z_NO_COMPRESSION, Math.min(zlibConstants.Z_BEST_COMPRESSION, Math.trunc(level)));
-  }
-
-  switch (level) {
-    case 'fastest':
-      return zlibConstants.Z_BEST_SPEED;
-    case 'fast':
-      return 3;
-    case 'best':
-      return zlibConstants.Z_BEST_COMPRESSION;
-    case 'balanced':
-    case 'store':
-    case undefined:
-      return zlibConstants.Z_DEFAULT_COMPRESSION;
-  }
-}
-
-async function* compressEntry(
-  plan: ArchivePlan,
-  entry: MaterializedArchiveEntry,
-  method: number,
-  options: ArchiveWriterOptions,
-  onSourceData: (data: Uint8Array) => void
-): AsyncGenerator<Uint8Array> {
-  if (method === METHOD_STORE) {
-    yield* readEntryChunks(entry, options, onSourceData);
-    return;
-  }
-
-  const source = Readable.from(readEntryChunks(entry, options, onSourceData));
-  const deflater = createDeflateRaw({ level: deflateLevel(plan.compression) });
-
-  const abort = () => {
-    const reason = options.signal?.reason;
-    source.destroy(reason);
-    deflater.destroy(reason);
-  };
-
-  if (options.signal !== undefined) {
-    options.signal.addEventListener('abort', abort, { once: true });
-  }
-
-  try {
-    source.pipe(deflater);
-
-    for await (const chunk of deflater) {
-      throwIfAborted(options.signal);
-      yield toUint8Array(chunk);
-    }
-  } finally {
-    if (options.signal !== undefined) {
-      options.signal.removeEventListener('abort', abort);
-    }
-  }
-}
-
-export async function* readEntryChunks(
-  entry: MaterializedArchiveEntry,
-  options: ArchiveWriterOptions,
-  onSourceData: (data: Uint8Array) => void
-): AsyncGenerator<Uint8Array> {
-  if (entry.sourceData !== undefined) {
-    throwIfAborted(options.signal);
-    options.stats.bytesRead += entry.sourceData.byteLength;
-    onSourceData(entry.sourceData);
-    yield entry.sourceData;
-    return;
-  }
-
-  if (entry.sourcePath === undefined) {
-    throw new Error(`Archive file entry is missing a source path: ${entry.archivePath}`);
-  }
-
-  for await (const chunk of createReadStream(entry.sourcePath, { signal: options.signal })) {
-    throwIfAborted(options.signal);
-
-    const data = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-
-    options.stats.bytesRead += data.byteLength;
-    onSourceData(data);
-    yield data;
-  }
-}
-
 function emitChunk(chunk: Uint8Array, options: ArchiveWriterOptions): Uint8Array {
   options.stats.bytesWritten += chunk.byteLength;
   return chunk;
-}
-
-function toUint8Array(chunk: string | Buffer): Uint8Array {
-  return typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
 }
 
 function emitProgress(
@@ -334,6 +330,10 @@ function assertZipUint16(value: number, message: string): void {
   if (!Number.isInteger(value) || value < 0 || value > ZIP_MAX_UINT16) {
     throw new Error(message);
   }
+}
+
+function toUint8Array(chunk: string | Buffer): Uint8Array {
+  return typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
 }
 
 class Crc32 {

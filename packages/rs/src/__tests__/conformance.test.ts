@@ -1,12 +1,8 @@
 import { defineArchiveApiConformance } from '@abcd/archiver-core/conformance';
-import { createArchiver, rustBackendCapabilities } from '../index.js';
+import { createArchiver } from '../index.js';
 
-const conformanceFactory = {
+defineArchiveApiConformance({
   createArchiver,
   name: '@abcd/archiver-rs',
-  writableFormats: ['zip', 'tar', 'tar.gz']
-} as const;
-
-defineArchiveApiConformance(Object.assign(conformanceFactory, {
-  supportsCancellation: rustBackendCapabilities.supportsCancellation
-}));
+  writableFormats: ['tar', 'tar.gz', 'zip']
+});

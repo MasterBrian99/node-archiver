@@ -310,30 +310,6 @@ interface ParsedTarEntry {
   readonly content: string;
 }
 
-interface ParsedTarHeader {
-  readonly name: string;
-  readonly mode: number;
-  readonly mtime: number;
-  readonly size: number;
-}
-
-function readFirstTarHeader(archive: Buffer): ParsedTarHeader {
-  if (archive.byteLength < 512) {
-    throw new Error('TAR archive is missing its first header.');
-  }
-
-  const header = archive.subarray(0, 512);
-  const name = readNullTerminatedString(header.subarray(0, 100));
-  const prefix = readNullTerminatedString(header.subarray(345, 500));
-
-  return {
-    mode: Number.parseInt(readNullTerminatedString(header.subarray(100, 108)).trim(), 8),
-    mtime: Number.parseInt(readNullTerminatedString(header.subarray(136, 148)).trim(), 8),
-    name: prefix.length === 0 ? name : `${prefix}/${name}`,
-    size: Number.parseInt(readNullTerminatedString(header.subarray(124, 136)).trim(), 8)
-  };
-}
-
 function parseTar(archive: Buffer): ParsedTarEntry[] {
   const entries: ParsedTarEntry[] = [];
   let offset = 0;
@@ -364,6 +340,30 @@ function parseTar(archive: Buffer): ParsedTarEntry[] {
   }
 
   return entries;
+}
+
+interface ParsedTarHeader {
+  readonly name: string;
+  readonly mode: number;
+  readonly mtime: number;
+  readonly size: number;
+}
+
+function readFirstTarHeader(archive: Buffer): ParsedTarHeader {
+  if (archive.byteLength < 512) {
+    throw new Error('TAR archive is missing its first header.');
+  }
+
+  const header = archive.subarray(0, 512);
+  const name = readNullTerminatedString(header.subarray(0, 100));
+  const prefix = readNullTerminatedString(header.subarray(345, 500));
+
+  return {
+    mode: Number.parseInt(readNullTerminatedString(header.subarray(100, 108)).trim(), 8),
+    mtime: Number.parseInt(readNullTerminatedString(header.subarray(136, 148)).trim(), 8),
+    name: prefix.length === 0 ? name : `${prefix}/${name}`,
+    size: Number.parseInt(readNullTerminatedString(header.subarray(124, 136)).trim(), 8)
+  };
 }
 
 function readNullTerminatedString(buffer: Buffer): string {

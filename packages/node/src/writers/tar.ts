@@ -139,10 +139,6 @@ function emitChunk(chunk: Uint8Array, options: ArchiveWriterOptions): Uint8Array
   return chunk;
 }
 
-function toUint8Array(chunk: string | Buffer): Uint8Array {
-  return typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-}
-
 function emitProgress(
   plan: ArchivePlan,
   entries: readonly MaterializedArchiveEntry[],
@@ -160,4 +156,8 @@ function emitProgress(
     phase,
     totalEntries: entries.length
   });
+}
+
+function toUint8Array(chunk: string | Buffer): Uint8Array {
+  return typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
 }

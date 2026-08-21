@@ -10,6 +10,12 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 echo "==> building workspace"
 pnpm build
 
+echo "==> running type checks"
+pnpm typecheck
+
+echo "==> running test suite"
+pnpm test
+
 echo "==> removing native build directories before packing"
 rm -rf packages/rs/native/target
 

@@ -2,46 +2,17 @@ import type { Readable } from 'node:stream';
 
 export type ArchiveFormat = 'zip' | 'tar' | 'tar.gz';
 
+export type CompressionLevel =
+  | 'store'
+  | 'fastest'
+  | 'fast'
+  | 'balanced'
+  | 'best'
+  | number;
+
+export type ChecksumAlgorithm = 'sha256' | 'sha512';
+
 export type ArchiveSourceKind = 'file' | 'directory' | 'buffer' | 'text';
-
-export interface ArchiveSourceBase {
-  readonly kind: ArchiveSourceKind;
-  readonly archivePath?: string | undefined;
-  readonly prefix?: string | undefined;
-  readonly mode?: number | undefined;
-  readonly modifiedAt?: Date | undefined;
-}
-
-export interface FileArchiveSource extends ArchiveSourceBase {
-  readonly kind: 'file';
-  readonly path: string;
-}
-
-export interface DirectoryArchiveSource extends ArchiveSourceBase {
-  readonly kind: 'directory';
-  readonly path: string;
-  readonly include: readonly string[];
-  readonly exclude: readonly string[];
-}
-
-export interface BufferArchiveSource extends ArchiveSourceBase {
-  readonly kind: 'buffer';
-  readonly data: Uint8Array;
-  readonly archivePath: string;
-}
-
-export interface TextArchiveSource extends ArchiveSourceBase {
-  readonly kind: 'text';
-  readonly text: string;
-  readonly encoding: BufferEncoding;
-  readonly archivePath: string;
-}
-
-export type ArchiveSource =
-  | FileArchiveSource
-  | DirectoryArchiveSource
-  | BufferArchiveSource
-  | TextArchiveSource;
 
 export interface EntryOptions {
   readonly name?: string | undefined;
@@ -74,6 +45,15 @@ export interface OutputOptions {
 export interface StreamOptions {
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ArchiveProgressCallback | undefined;
+}
+
+export interface TemplateVariables {
+  readonly [name: string]: string | number | boolean | Date;
+}
+
+export interface TemplateContext {
+  readonly builtInVariables: TemplateVariables;
+  readonly customVariables: TemplateVariables;
 }
 
 export interface ManifestSpec {
@@ -122,25 +102,6 @@ export interface ArchiveResult {
   readonly manifestPath?: string | undefined;
 }
 
-export interface TemplateVariables {
-  readonly [name: string]: string | number | boolean | Date;
-}
-
-export interface TemplateContext {
-  readonly builtInVariables: TemplateVariables;
-  readonly customVariables: TemplateVariables;
-}
-
-export type CompressionLevel =
-  | 'store'
-  | 'fastest'
-  | 'fast'
-  | 'balanced'
-  | 'best'
-  | number;
-
-export type ChecksumAlgorithm = 'sha256' | 'sha512';
-
 export interface BackendCapabilities {
   readonly backend: 'node' | 'rust' | string;
   readonly formats: readonly ArchiveFormat[];
@@ -152,6 +113,45 @@ export interface BackendCapabilities {
   readonly supportsProgress: boolean;
   readonly supportsCancellation: boolean;
 }
+
+export interface ArchiveSourceBase {
+  readonly kind: ArchiveSourceKind;
+  readonly archivePath?: string | undefined;
+  readonly prefix?: string | undefined;
+  readonly mode?: number | undefined;
+  readonly modifiedAt?: Date | undefined;
+}
+
+export interface FileArchiveSource extends ArchiveSourceBase {
+  readonly kind: 'file';
+  readonly path: string;
+}
+
+export interface DirectoryArchiveSource extends ArchiveSourceBase {
+  readonly kind: 'directory';
+  readonly path: string;
+  readonly include: readonly string[];
+  readonly exclude: readonly string[];
+}
+
+export interface BufferArchiveSource extends ArchiveSourceBase {
+  readonly kind: 'buffer';
+  readonly data: Uint8Array;
+  readonly archivePath: string;
+}
+
+export interface TextArchiveSource extends ArchiveSourceBase {
+  readonly kind: 'text';
+  readonly text: string;
+  readonly encoding: BufferEncoding;
+  readonly archivePath: string;
+}
+
+export type ArchiveSource =
+  | FileArchiveSource
+  | DirectoryArchiveSource
+  | BufferArchiveSource
+  | TextArchiveSource;
 
 export interface ArchiveSpec {
   readonly format: ArchiveFormat;

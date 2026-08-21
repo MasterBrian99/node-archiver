@@ -6,9 +6,9 @@ import type {
   ArchiveEntryPlan,
   ArchiveManifest,
   ArchivePlan,
+  DirectoryArchiveSource,
   ArchiveSource,
   ArchiveSpec,
-  DirectoryArchiveSource,
   OutputOptions,
   TemplateContext
 } from './types.js';
@@ -229,8 +229,74 @@ function sourceDataForSource(source: ArchiveSource): Uint8Array | undefined {
   return undefined;
 }
 
-function toArchiveRelativePath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+/g, '/');
+function createManifestEntry(
+  spec: ArchiveSpec,
+  entries: readonly ArchiveEntryPlan[],
+  path: string
+): ArchiveEntryPlan {
+  const manifest: ArchiveManifest = {
+    archive: {
+      createdAt: (spec.deterministic ? new Date(0) : new Date()).toISOString(),
+      deterministic: spec.deterministic,
+      format: spec.format
+    },
+    entries: entries.map((entry) => ({
+      ...(entry.checksum === undefined ? {} : { checksum: entry.checksum }),
+      ...(entry.mode === undefined ? {} : { mode: entry.mode }),
+      ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt.toISOString() }),
+      path: entry.archivePath,
+      ...(entry.size === undefined ? {} : { size: entry.size })
+    }))
+  };
+  const sourceData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+  return {
+    archivePath: path,
+    modifiedAt: spec.deterministic ? new Date(0) : undefined,
+    size: sourceData.byteLength,
+    sourceData,
+    sourceKind: 'text'
+  };
+}
+
+function withEntryChecksum(entry: ArchiveEntryPlan): ArchiveEntryPlan {
+  return {
+    ...entry,
+    checksum: checksumEntryData(entry)
+  };
+}
+
+function checksumEntryData(entry: ArchiveEntryPlan): string {
+  const hash = createHash('sha256');
+
+  if (entry.sourceData !== undefined) {
+    hash.update(entry.sourceData);
+    return hash.digest('hex');
+  }
+
+  if (entry.sourcePath === undefined) {
+    hash.update(Buffer.alloc(0));
+    return hash.digest('hex');
+  }
+
+  const file = openSync(entry.sourcePath, 'r');
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+
+  try {
+    for (;;) {
+      const bytesRead = readSync(file, buffer, 0, buffer.byteLength, null);
+
+      if (bytesRead === 0) {
+        break;
+      }
+
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(file);
+  }
+
+  return hash.digest('hex');
 }
 
 function applyBuilderFilters(entries: readonly ArchiveEntryPlan[], spec: ArchiveSpec): ArchiveEntryPlan[] {
@@ -312,6 +378,10 @@ function escapeRegExp(char: string): string {
   return /[\\^$+?.()|[\]{}]/.test(char) ? `\\${char}` : char;
 }
 
+function toArchiveRelativePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+/g, '/');
+}
+
 function sumKnownBytes(entries: readonly ArchiveEntryPlan[]): number | undefined {
   let total = 0;
 
@@ -324,74 +394,4 @@ function sumKnownBytes(entries: readonly ArchiveEntryPlan[]): number | undefined
   }
 
   return total;
-}
-
-function createManifestEntry(
-  spec: ArchiveSpec,
-  entries: readonly ArchiveEntryPlan[],
-  path: string
-): ArchiveEntryPlan {
-  const manifest: ArchiveManifest = {
-    archive: {
-      createdAt: (spec.deterministic ? new Date(0) : new Date()).toISOString(),
-      deterministic: spec.deterministic,
-      format: spec.format
-    },
-    entries: entries.map((entry) => ({
-      ...(entry.checksum === undefined ? {} : { checksum: entry.checksum }),
-      ...(entry.mode === undefined ? {} : { mode: entry.mode }),
-      ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt.toISOString() }),
-      path: entry.archivePath,
-      ...(entry.size === undefined ? {} : { size: entry.size })
-    }))
-  };
-  const sourceData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-
-  return {
-    archivePath: path,
-    modifiedAt: spec.deterministic ? new Date(0) : undefined,
-    size: sourceData.byteLength,
-    sourceData,
-    sourceKind: 'text'
-  };
-}
-
-function withEntryChecksum(entry: ArchiveEntryPlan): ArchiveEntryPlan {
-  return {
-    ...entry,
-    checksum: checksumEntryData(entry)
-  };
-}
-
-function checksumEntryData(entry: ArchiveEntryPlan): string {
-  const hash = createHash('sha256');
-
-  if (entry.sourceData !== undefined) {
-    hash.update(entry.sourceData);
-    return hash.digest('hex');
-  }
-
-  if (entry.sourcePath === undefined) {
-    hash.update(Buffer.alloc(0));
-    return hash.digest('hex');
-  }
-
-  const file = openSync(entry.sourcePath, 'r');
-  const buffer = Buffer.allocUnsafe(64 * 1024);
-
-  try {
-    for (;;) {
-      const bytesRead = readSync(file, buffer, 0, buffer.byteLength, null);
-
-      if (bytesRead === 0) {
-        break;
-      }
-
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  } finally {
-    closeSync(file);
-  }
-
-  return hash.digest('hex');
 }

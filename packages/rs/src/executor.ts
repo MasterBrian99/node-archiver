@@ -2,9 +2,18 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { mkdtemp as mkdtempCallback, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { Readable } from 'node:stream';
-import type { ArchiveBackend, ArchiveEntryPlan, ArchivePlan, ArchiveProgressEvent, ArchiveResult, BackendCapabilities, OutputOptions, StreamOptions } from '@abcd/archiver-core';
+import type {
+  ArchiveBackend,
+  ArchiveEntryPlan,
+  ArchivePlan,
+  ArchiveProgressEvent,
+  ArchiveResult,
+  BackendCapabilities,
+  OutputOptions,
+  StreamOptions
+} from '@abcd/archiver-core';
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) {
@@ -184,41 +193,6 @@ export function createRustBackend(): ArchiveBackend {
   };
 }
 
-async function createArchiveStream(plan: ArchivePlan, options: StreamOptions = {}): Promise<Readable> {
-  throwIfAborted(options.signal);
-
-  const native = getNativeExports();
-  const nativePlan = planToNative(plan);
-  let tempDir: string | undefined;
-
-  if (!nativePlan.outputPath) {
-    tempDir = await mkdtempCallback(join(tmpdir(), 'archiver-rs-stream-'));
-    nativePlan.outputPath = join(tempDir, 'archive.tar');
-  }
-
-  try {
-    const nativeResult: any = await native.executeArchive(nativePlan, false);
-
-    throwIfAborted(options.signal);
-
-    const stream = createReadStream(nativeResult.outputPath, { signal: options.signal });
-
-    if (tempDir !== undefined) {
-      stream.once('close', () => {
-        void rm(tempDir, { force: true, recursive: true });
-      });
-    }
-
-    return stream;
-  } catch (error) {
-    if (tempDir !== undefined) {
-      await rm(tempDir, { force: true, recursive: true });
-    }
-
-    throw error;
-  }
-}
-
 async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): Promise<ArchiveResult> {
   throwIfAborted(options.signal);
 
@@ -271,6 +245,41 @@ async function executeArchive(plan: ArchivePlan, options: OutputOptions = {}): P
   });
 
   return result;
+}
+
+async function createArchiveStream(plan: ArchivePlan, options: StreamOptions = {}): Promise<Readable> {
+  throwIfAborted(options.signal);
+
+  const native = getNativeExports();
+  const nativePlan = planToNative(plan);
+  let tempDir: string | undefined;
+
+  if (!nativePlan.outputPath) {
+    tempDir = await mkdtempCallback(join(tmpdir(), 'archiver-rs-stream-'));
+    nativePlan.outputPath = join(tempDir, 'archive.tar');
+  }
+
+  try {
+    const nativeResult: any = await native.executeArchive(nativePlan, false);
+
+    throwIfAborted(options.signal);
+
+    const stream = createReadStream(nativeResult.outputPath, { signal: options.signal });
+
+    if (tempDir !== undefined) {
+      stream.once('close', () => {
+        void rm(tempDir, { force: true, recursive: true });
+      });
+    }
+
+    return stream;
+  } catch (error) {
+    if (tempDir !== undefined) {
+      await rm(tempDir, { force: true, recursive: true });
+    }
+
+    throw error;
+  }
 }
 
 function emitProgress(

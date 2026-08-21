@@ -232,17 +232,6 @@ async function handleFilesystem(
   });
 }
 
-function createScenarioBuilder(backend: BackendRegistration, fixtures: FixturePaths, format: ArchiveFormat): ArchiveBuilder {
-  return backend
-    .createArchiver()
-    .format(format)
-    .addText('text source', { name: 'text.txt' })
-    .addBuffer(Buffer.from('buffer source'), { name: 'buffer.bin' })
-    .addFile(fixtures.sourceFile, { name: 'file.txt' })
-    .addDirectory(fixtures.sourceDirectory, { name: 'dir', prefix: 'bundle' })
-    .deterministic();
-}
-
 async function handleStream(
   fixtures: FixturePaths,
   backend: BackendRegistration,
@@ -283,6 +272,26 @@ async function handlePreview(
   }
 }
 
+async function handleProgress(
+  fixtures: FixturePaths,
+  backend: BackendRegistration,
+  format: ArchiveFormat,
+  response: ServerResponse
+): Promise<void> {
+  const outputPath = join(fixtures.outputDirectory, `progress-${randomUUID()}.${format}`);
+  const progress: ArchiveProgressEvent[] = [];
+  const result = await backend
+    .createArchiver()
+    .format(format)
+    .addDirectory(fixtures.largeDirectory, { name: 'large' })
+    .output(outputPath, { onProgress: (event) => progress.push(event) });
+
+  sendJson(response, 200, {
+    progress,
+    result
+  });
+}
+
 function createPreviewBuilder(
   fixtures: FixturePaths,
   backend: BackendRegistration,
@@ -317,37 +326,6 @@ function createPreviewBuilder(
     .addDirectory(fixtures.sourceDirectory, { name: 'dir', prefix: 'bundle' })
     .manifest({ path: 'meta/{version}/manifest.json' })
     .deterministic();
-}
-
-function serializePlan(plan: ArchivePlan): unknown {
-  return {
-    ...plan,
-    entries: plan.entries.map((entry) => ({
-      ...entry,
-      modifiedAt: entry.modifiedAt?.toISOString(),
-      sourceData: entry.sourceData === undefined ? undefined : { byteLength: entry.sourceData.byteLength }
-    }))
-  };
-}
-
-async function handleProgress(
-  fixtures: FixturePaths,
-  backend: BackendRegistration,
-  format: ArchiveFormat,
-  response: ServerResponse
-): Promise<void> {
-  const outputPath = join(fixtures.outputDirectory, `progress-${randomUUID()}.${format}`);
-  const progress: ArchiveProgressEvent[] = [];
-  const result = await backend
-    .createArchiver()
-    .format(format)
-    .addDirectory(fixtures.largeDirectory, { name: 'large' })
-    .output(outputPath, { onProgress: (event) => progress.push(event) });
-
-  sendJson(response, 200, {
-    progress,
-    result
-  });
 }
 
 async function handleClientCancellation(
@@ -418,6 +396,28 @@ async function handleCancellationStatus(fixtures: FixturePaths, url: URL, respon
     files: matches,
     started: await exists(join(fixtures.outputDirectory, `cancel-${id}.started`))
   });
+}
+
+function createScenarioBuilder(backend: BackendRegistration, fixtures: FixturePaths, format: ArchiveFormat): ArchiveBuilder {
+  return backend
+    .createArchiver()
+    .format(format)
+    .addText('text source', { name: 'text.txt' })
+    .addBuffer(Buffer.from('buffer source'), { name: 'buffer.bin' })
+    .addFile(fixtures.sourceFile, { name: 'file.txt' })
+    .addDirectory(fixtures.sourceDirectory, { name: 'dir', prefix: 'bundle' })
+    .deterministic();
+}
+
+function serializePlan(plan: ArchivePlan): unknown {
+  return {
+    ...plan,
+    entries: plan.entries.map((entry) => ({
+      ...entry,
+      modifiedAt: entry.modifiedAt?.toISOString(),
+      sourceData: entry.sourceData === undefined ? undefined : { byteLength: entry.sourceData.byteLength }
+    }))
+  };
 }
 
 async function exists(path: string): Promise<boolean> {
